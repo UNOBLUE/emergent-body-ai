@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -62,10 +63,11 @@ def compute_daily_budget(cycle_state: dict[str, Any], today: str) -> tuple[int, 
 
 
 def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
-    )
+    candidates = [model]
+    for fallback in ("gemini-3.5-flash", "gemini-flash-latest"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -74,21 +76,33 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
             "responseMimeType": "application/json",
         },
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code}: {body[:400]}") from exc
-
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    last_exc: Exception | None = None
+    for idx, candidate_model in enumerate(candidates):
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{candidate_model}:generateContent?key={api_key}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text)
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            last_exc = RuntimeError(f"HTTP {exc.code} ({candidate_model}): {body[:400]}")
+            if exc.code in (429, 500, 503) and idx < len(candidates) - 1:
+                time.sleep(3)
+                continue
+            raise last_exc from exc
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No Gemini model candidates available")
 
 
 def collect_repo_context() -> str:
@@ -324,7 +338,8 @@ def main() -> int:
         blocker = f"失敗（連続 {errors} 回）: {test_out[:300]}"
         eval_result = f"テストまたは実験失敗のためロールバック\n```\n{test_out[:600]}\n```"
 
-    cycle_state["runs_today"] = cycle_state.get("runs_today", 0) + 1
+    if not is_manual:
+        cycle_state["runs_today"] = cycle_state.get("runs_today", 0) + 1
     cycle_state["consecutive_errors"] = errors
     save_cycle_state(cycle_state)
 
