@@ -314,6 +314,11 @@ def main() -> int:
             cwd=ROOT_DIR,
             check=False,
         )
+        subprocess.run(
+            ["git", "clean", "-fd", "src", "tests", "experiments"],
+            cwd=ROOT_DIR,
+            check=False,
+        )
         errors = prev_errors + 1
         status = "paused" if errors >= 3 else "active"
         blocker = f"失敗（連続 {errors} 回）: {test_out[:300]}"
