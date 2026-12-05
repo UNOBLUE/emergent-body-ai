@@ -38,15 +38,16 @@ jobs:
           git fetch origin
           if git show-ref --verify --quiet refs/remotes/origin/auto/evolve; then
             git checkout -B auto/evolve origin/auto/evolve
-            git merge --no-edit origin/main || true
+            git merge --no-edit origin/main || git merge --abort || true
           else
             git checkout -b auto/evolve
           fi
+          git checkout origin/main -- scripts/ .github/ tests/conftest.py
 
       - name: Run closed-loop experiment and evolution cycle
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-3.5-flash-lite
+          GEMINI_MODEL: gemini-3.5-flash
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           ACTIVE_PROJECTS_ESTIMATE: "2"
         run: |
