@@ -2,8 +2,8 @@ name: Slow Autonomous Evolution (P2)
 
 on:
   schedule:
-    # 毎日 JST 03:30 (UTC 18:30) に1サイクルだけ低速実行（他プロジェクトと時間帯を分離）
-    - cron: '30 18 * * *'
+    # 4時間おき (JST 03:30, 07:30, 11:30, 15:30, 19:30, 23:30) にチェックし、閉ループ制御で1日1〜3回自動実行
+    - cron: '30 2,6,10,14,18,22 * * *'
   workflow_dispatch:
 
 permissions:
@@ -38,14 +38,17 @@ jobs:
           git fetch origin
           if git show-ref --verify --quiet refs/remotes/origin/auto/evolve; then
             git checkout -B auto/evolve origin/auto/evolve
+            git merge --no-edit origin/main || true
           else
             git checkout -b auto/evolve
           fi
 
-      - name: Run 1 low-quota evolution cycle via Gemini API
+      - name: Run closed-loop experiment and evolution cycle
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-2.5-flash
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          ACTIVE_PROJECTS_ESTIMATE: "2"
         run: |
           python3 scripts/auto_evolve.py
 
@@ -56,15 +59,18 @@ jobs:
             echo "No changes to commit."
           else
             DATE=$(date +%Y-%m-%d)
-            git commit -m "chore(auto): daily evolution step ($DATE)"
+            git commit -m "chore(auto): evolution & experiment cycle ($DATE)"
             git push -u origin auto/evolve
           fi
 
       - name: Send Gmail daily report and milestone alerts
-        continue-on-error: true
         env:
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GMAIL_TO: ${{ secrets.GMAIL_TO }}
         run: |
-          python3 scripts/notify_gmail.py
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python3 scripts/notify_gmail.py --force
+          else
+            python3 scripts/notify_gmail.py
+          fi
