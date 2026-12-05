@@ -3,5 +3,6 @@
   "final_energy": 0.349999999999999,
   "total_offspring": 4,
   "survived": true,
-  "trajectory_length": 100
+  "trajectory_length": 100,
+  "svg_generated": true
 }
