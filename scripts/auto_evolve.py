@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import Any
 JST = dt.timezone(dt.timedelta(hours=9))
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ALLOWED_PREFIXES = ("src/", "tests/", "experiments/")
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash"
 
 
 def read_text(path: Path) -> str:
@@ -62,33 +63,55 @@ def compute_daily_budget(cycle_state: dict[str, Any], today: str) -> tuple[int, 
 
 
 def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
-    )
+    candidates = [model]
+    for fallback in ("gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.25,
-            "maxOutputTokens": 4096,
+            "temperature": 0.2,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json",
         },
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code}: {body[:400]}") from exc
-
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    last_exc: Exception | None = None
+    for idx, candidate_model in enumerate(candidates):
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{candidate_model}:generateContent?key={api_key}"
+        )
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if text.startswith("```"):
+                text = re.sub(r"^```(?:json)?\s*", "", text)
+                text = re.sub(r"\s*```$", "", text)
+            return json.loads(text)
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            last_exc = RuntimeError(f"HTTP {exc.code} ({candidate_model}): {body[:400]}")
+            if exc.code in (429, 500, 503) and idx < len(candidates) - 1:
+                time.sleep(3)
+                continue
+            raise last_exc from exc
+        except (json.JSONDecodeError, KeyError, IndexError) as exc:
+            last_exc = RuntimeError(f"Invalid JSON from {candidate_model}: {exc}")
+            if idx < len(candidates) - 1:
+                time.sleep(2)
+                continue
+            raise last_exc from exc
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No Gemini model candidates available")
 
 
 def collect_repo_context() -> str:
@@ -324,7 +347,8 @@ def main() -> int:
         blocker = f"失敗（連続 {errors} 回）: {test_out[:300]}"
         eval_result = f"テストまたは実験失敗のためロールバック\n```\n{test_out[:600]}\n```"
 
-    cycle_state["runs_today"] = cycle_state.get("runs_today", 0) + 1
+    if not is_manual:
+        cycle_state["runs_today"] = cycle_state.get("runs_today", 0) + 1
     cycle_state["consecutive_errors"] = errors
     save_cycle_state(cycle_state)
 
@@ -348,10 +372,15 @@ def main() -> int:
         blocker=blocker,
     )
 
+    budget_label = (
+        f"手動実行（上限対象外 / 自動枠 {cycle_state['runs_today']}/{budget_today}）"
+        if is_manual
+        else f"本日 {cycle_state['runs_today']}/{budget_today} 回目（{budget_reason}）"
+    )
     report_md = (
         f"# emergent-body-ai 進捗・実験レポート ({now_str} JST)\n\n"
         f"- **フェーズ**: `{phase}` / **ステータス**: `{status}`\n"
-        f"- **閉ループ頻度制御**: 本日 {cycle_state['runs_today']}/{budget_today} 回目（{budget_reason}）\n"
+        f"- **閉ループ頻度制御**: {budget_label}\n"
         f"- **実施内容**: {summary}\n"
         f"- **結果の考察**: {analysis}\n"
         f"- **変更ファイル**: {', '.join(written) if (ok and written) else 'なし'}\n"
