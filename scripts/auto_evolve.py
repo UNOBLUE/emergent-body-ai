@@ -72,7 +72,7 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 8192,
+            "maxOutputTokens": 6144,
             "responseMimeType": "application/json",
         },
     }
@@ -89,7 +89,7 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with urllib.request.urlopen(req, timeout=150) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             if text.startswith("```"):
@@ -103,8 +103,8 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
                 time.sleep(3)
                 continue
             raise last_exc from exc
-        except (json.JSONDecodeError, KeyError, IndexError) as exc:
-            last_exc = RuntimeError(f"Invalid JSON from {candidate_model}: {exc}")
+        except (TimeoutError, OSError, urllib.error.URLError, json.JSONDecodeError, KeyError, IndexError) as exc:
+            last_exc = RuntimeError(f"Transient/JSON error from {candidate_model}: {exc}")
             if idx < len(candidates) - 1:
                 time.sleep(2)
                 continue
@@ -305,6 +305,7 @@ def main() -> int:
         "また、Pythonコード内の三重クォート(\"\"\")が二重クォート(\"\")に崩れないよう注意し、先頭説明には `# ...` コメントを推奨します。"
     )
 
+    is_transient_api_error = False
     try:
         proposal = call_gemini(prompt, api_key, model)
         written = write_proposed_files(proposal.get("files", []))
@@ -316,11 +317,15 @@ def main() -> int:
         written = []
         test_out = f"API/Validation error: {exc}"
         post_exp_log = pre_exp_log
-        if "429" in str(exc) or "quota" in str(exc).lower():
+        err_lower = str(exc).lower()
+        is_transient_api_error = any(
+            tok in err_lower for tok in ("timed out", "timeout", "503", "429", "unavailable")
+        )
+        if "429" in str(exc) or "quota" in err_lower:
             cycle_state["last_quota_error_date"] = today
         proposal = {
             "current_phase": "Phase 0",
-            "analysis": "APIまたは生成検証でエラーが発生したため、次回再試行します。",
+            "analysis": "一時的なAPIエラーまたは生成検証エラーが発生したため、次回再試行します。",
             "task_summary": "APIまたは生成検証エラーにより変更なし",
             "phase_transition": False,
             "unexpected_result": None,
@@ -343,7 +348,7 @@ def main() -> int:
             cwd=ROOT_DIR,
             check=False,
         )
-        errors = prev_errors + 1
+        errors = prev_errors if is_transient_api_error else prev_errors + 1
         status = "paused" if errors >= 3 else "active"
         blocker = f"失敗（連続 {errors} 回）: {test_out[:300]}"
         eval_result = f"テストまたは実験失敗のためロールバック\n```\n{test_out[:600]}\n```"
