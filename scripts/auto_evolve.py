@@ -105,9 +105,12 @@ def collect_repo_context() -> str:
 
 
 def run_pytest() -> tuple[bool, str]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT_DIR / "src") + os.pathsep + env.get("PYTHONPATH", "")
     proc = subprocess.run(
         ["pytest", "-q"],
         cwd=ROOT_DIR,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
