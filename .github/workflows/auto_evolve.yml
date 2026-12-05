@@ -1,0 +1,70 @@
+name: Slow Autonomous Evolution (P2)
+
+on:
+  schedule:
+    # 毎日 JST 03:30 (UTC 18:30) に1サイクルだけ低速実行（他プロジェクトと時間帯を分離）
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Tokyo
+
+jobs:
+  evolve-step:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ensure working branch auto/evolve
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin
+          if git show-ref --verify --quiet refs/remotes/origin/auto/evolve; then
+            git checkout -B auto/evolve origin/auto/evolve
+          else
+            git checkout -b auto/evolve
+          fi
+
+      - name: Run 1 low-quota evolution cycle via Gemini API
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+        run: |
+          python3 scripts/auto_evolve.py
+
+      - name: Commit and push progress to auto/evolve
+        run: |
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
+            DATE=$(date +%Y-%m-%d)
+            git commit -m "chore(auto): daily evolution step ($DATE)"
+            git push -u origin auto/evolve
+          fi
+
+      - name: Send Gmail daily report and milestone alerts
+        continue-on-error: true
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_TO: ${{ secrets.GMAIL_TO }}
+        run: |
+          python3 scripts/notify_gmail.py
