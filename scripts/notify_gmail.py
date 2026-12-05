@@ -15,6 +15,7 @@ import markdown
 
 JST = dt.timezone(dt.timedelta(hours=9))
 ROOT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_SENDER = "01904002@gmail.com"
 DEFAULT_RECIPIENT = "01904002onnu@gmail.com"
 
 
@@ -51,7 +52,7 @@ def main() -> int:
     parser.add_argument("--date", default=dt.datetime.now(JST).date().isoformat())
     args = parser.parse_args()
 
-    sender = os.environ.get("GMAIL_ADDRESS", "").strip()
+    sender = os.environ.get("GMAIL_ADDRESS", "").strip() or DEFAULT_SENDER
     password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
     recipient = os.environ.get("GMAIL_TO", "").strip() or DEFAULT_RECIPIENT
 
