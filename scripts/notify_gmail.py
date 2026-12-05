@@ -15,8 +15,6 @@ import markdown
 
 JST = dt.timezone(dt.timedelta(hours=9))
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_SENDER = "01904002@gmail.com"
-DEFAULT_RECIPIENT = "01904002onnu@gmail.com"
 
 
 def md_to_html(md_text: str, title: str) -> str:
@@ -52,12 +50,12 @@ def main() -> int:
     parser.add_argument("--date", default=dt.datetime.now(JST).date().isoformat())
     args = parser.parse_args()
 
-    sender = os.environ.get("GMAIL_ADDRESS", "").strip() or DEFAULT_SENDER
+    sender = os.environ.get("GMAIL_ADDRESS", "").strip()
     password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
-    recipient = os.environ.get("GMAIL_TO", "").strip() or DEFAULT_RECIPIENT
+    recipient = os.environ.get("GMAIL_TO", "").strip() or sender
 
-    if not sender or not password:
-        print("GMAIL_ADDRESS or GMAIL_APP_PASSWORD is not set; skipping Gmail notification.")
+    if not sender or not password or not recipient:
+        print("GMAIL_ADDRESS, GMAIL_APP_PASSWORD, or GMAIL_TO is not set; skipping Gmail notification.")
         return 0
 
     report_path = ROOT_DIR / "reports" / "daily" / f"{args.date}.md"
