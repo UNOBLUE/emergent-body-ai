@@ -5,6 +5,7 @@ from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
 from emergent_body_ai.visualizer import render_trajectory_svg
 from emergent_body_ai.body import WormBody, Segment, AntagonistMuscle
 from emergent_body_ai.sensors import ChemicalSensor, TemperatureSensor, TouchSensor
+from emergent_body_ai.controller import SimpleNeuralController
 
 __all__ = [
     "HomeostaticState",
@@ -18,4 +19,5 @@ __all__ = [
     "ChemicalSensor",
     "TemperatureSensor",
     "TouchSensor",
+    "SimpleNeuralController",
 ]
