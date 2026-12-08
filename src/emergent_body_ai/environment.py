@@ -1,0 +1,89 @@
+"""Lightweight 2D continuous environment with nutrients and thermal gradients."""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+
+
+@dataclass
+class NutrientSource:
+    """A localized nutrient patch in 2D space."""
+
+    x: float
+    y: float
+    amount: float = 0.35
+    radius: float = 1.2
+
+
+@dataclass(frozen=True)
+class EnvironmentConfig:
+    """Configuration for the 2D continuous simulation arena."""
+
+    width: float = 20.0
+    height: float = 20.0
+    base_temp: float = 0.5
+    temp_gradient_x: float = 0.015
+    max_nutrients: int = 8
+    nutrient_energy: float = 0.35
+
+
+@dataclass
+class Environment2D:
+    """2D continuous space with nutrient patches and spatial temperature gradient."""
+
+    config: EnvironmentConfig = field(default_factory=EnvironmentConfig)
+    nutrients: list[NutrientSource] = field(default_factory=list)
+
+    def spawn_nutrients(self, rng: random.Random, count: int | None = None) -> None:
+        """Populate nutrient patches up to max_nutrients."""
+        target = self.config.max_nutrients if count is None else count
+        while len(self.nutrients) < target:
+            self.nutrients.append(
+                NutrientSource(
+                    x=rng.uniform(1.0, self.config.width - 1.0),
+                    y=rng.uniform(1.0, self.config.height - 1.0),
+                    amount=self.config.nutrient_energy,
+                )
+            )
+
+    def clamp_position(self, x: float, y: float) -> tuple[float, float]:
+        """Keep coordinates inside arena bounds."""
+        cx = min(max(0.0, x), self.config.width)
+        cy = min(max(0.0, y), self.config.height)
+        return cx, cy
+
+    def temperature_at(self, x: float, y: float) -> float:
+        """Return ambient temperature at (x, y) centered around base_temp."""
+        mid_x = self.config.width / 2.0
+        temp = self.config.base_temp + (x - mid_x) * self.config.temp_gradient_x
+        return min(1.0, max(0.0, temp))
+
+    def chemical_gradient_at(self, x: float, y: float) -> tuple[float, float, float]:
+        """Return unit direction (dx, dy) toward nearest nutrient and signal intensity."""
+        if not self.nutrients:
+            return 0.0, 0.0, 0.0
+        nearest = min(
+            self.nutrients,
+            key=lambda n: (n.x - x) * (n.x - x) + (n.y - y) * (n.y - y),
+        )
+        dx = nearest.x - x
+        dy = nearest.y - y
+        dist = math.hypot(dx, dy)
+        if dist < 1e-9:
+            return 0.0, 0.0, 1.0
+        intensity = 1.0 / (1.0 + dist)
+        return dx / dist, dy / dist, intensity
+
+    def forage(self, x: float, y: float, reach: float = 1.2) -> float:
+        """Consume any nutrient within reach and return total energy gained."""
+        gained = 0.0
+        remaining: list[NutrientSource] = []
+        for n in self.nutrients:
+            if math.hypot(n.x - x, n.y - y) <= max(reach, n.radius):
+                gained += n.amount
+            else:
+                remaining.append(n)
+        self.nutrients = remaining
+        return gained
