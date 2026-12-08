@@ -1,8 +1,9 @@
 {
   "date": "2026-12-08",
-  "phase": "Phase 1",
+  "phase": "Phase 0",
   "phase_transition": false,
   "unexpected_result": null,
   "skipped_by_throttle": false,
+  "experiments_executed": 0,
   "success": false
 }
