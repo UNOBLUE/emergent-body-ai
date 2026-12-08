@@ -54,6 +54,7 @@ jobs:
             tests/
             experiments/
             reports/daily/pending_proposal.json
+            reports/daily/*_usage.json
           if-no-files-found: ignore
 
   verify:

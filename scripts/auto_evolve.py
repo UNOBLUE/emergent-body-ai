@@ -112,7 +112,7 @@ def sanitize_error_text(text: str, api_key: str = "") -> str:
     return text
 
 
-def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
+def call_gemini(prompt: str, api_key: str, model: str) -> tuple[dict[str, Any], dict[str, Any]]:
     candidates = [model]
     for fallback in ("gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"):
         if fallback not in candidates:
@@ -142,13 +142,23 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict[str, Any]:
             method="POST",
         )
         try:
+            started = time.monotonic()
             with urllib.request.urlopen(req, timeout=150) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+            elapsed = round(time.monotonic() - started, 3)
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             if text.startswith("```"):
                 text = re.sub(r"^```(?:json)?\s*", "", text)
                 text = re.sub(r"\s*```$", "", text)
-            return json.loads(text)
+            meta = data.get("usageMetadata") or {}
+            usage = {
+                "model": candidate_model,
+                "input_tokens": int(meta.get("promptTokenCount") or 0),
+                "output_tokens": int(meta.get("candidatesTokenCount") or 0),
+                "total_tokens": int(meta.get("totalTokenCount") or 0),
+                "duration_sec": elapsed,
+            }
+            return json.loads(text), usage
         except urllib.error.HTTPError as exc:
             body = sanitize_error_text(exc.read().decode("utf-8", errors="replace"), api_key)
             last_exc = RuntimeError(f"HTTP {exc.code} ({candidate_model}): {body[:400]}")
@@ -379,8 +389,21 @@ def _stage_generate(
     written: list[str] = []
     api_error: str | None = None
     try:
-        proposal = call_gemini(prompt, api_key, model)
+        proposal, usage = call_gemini(prompt, api_key, model)
         written = write_proposed_files(proposal.get("files", []))
+        usage_path = reports_dir / f"{today}_usage.json"
+        existing = json.loads(usage_path.read_text(encoding="utf-8")) if usage_path.exists() else {}
+        usage_record = {
+            "date": today,
+            "model": usage.get("model", model),
+            "cycles": int(existing.get("cycles", 0)) + 1,
+            "api_calls": int(existing.get("api_calls", 0)) + 1,
+            "input_tokens": int(existing.get("input_tokens", 0)) + int(usage.get("input_tokens", 0)),
+            "output_tokens": int(existing.get("output_tokens", 0)) + int(usage.get("output_tokens", 0)),
+            "total_tokens": int(existing.get("total_tokens", 0)) + int(usage.get("total_tokens", 0)),
+            "duration_sec": round(float(existing.get("duration_sec", 0.0)) + float(usage.get("duration_sec", 0.0)), 3),
+        }
+        usage_path.write_text(json.dumps(usage_record, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         api_error = sanitize_error_text(str(exc), api_key)
         err_lower = api_error.lower()
