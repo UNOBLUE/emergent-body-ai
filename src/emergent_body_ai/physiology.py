@@ -12,10 +12,13 @@ class PhysiologyConfig:
     optimal_energy: float = 0.7
     optimal_temp: float = 0.5
     optimal_integrity: float = 1.0
+    max_energy: float = 1.0
     basal_metabolism: float = 0.005
     max_age: int = 2000
     reproduction_energy_threshold: float = 0.85
     reproduction_cost: float = 0.40
+    thermal_transfer_rate: float = 0.1
+    integrity_recovery_rate: float = 0.002
 
 
 @dataclass
@@ -27,11 +30,33 @@ class HomeostaticState:
     integrity: float = 1.0
     age: int = 0
     offspring_count: int = 0
+    generation: int = 0
 
     def step_metabolism(self, movement_cost: float = 0.0, config: PhysiologyConfig = PhysiologyConfig()) -> None:
         """Advance one simulation tick with basal and movement energy expenditure."""
         self.age += 1
         self.energy = max(0.0, self.energy - config.basal_metabolism - max(0.0, movement_cost))
+
+    def consume_nutrient(self, amount: float, config: PhysiologyConfig = PhysiologyConfig()) -> float:
+        """Absorb nutrient energy up to max_energy and return the gained amount."""
+        if amount <= 0.0 or not self.is_alive(config):
+            return 0.0
+        before = self.energy
+        self.energy = min(config.max_energy, self.energy + amount)
+        return self.energy - before
+
+    def apply_environmental_effects(
+        self,
+        ambient_temp: float,
+        hazard: float = 0.0,
+        config: PhysiologyConfig = PhysiologyConfig(),
+    ) -> None:
+        """Update internal temperature toward ambient and apply hazard damage or recovery."""
+        self.temperature += config.thermal_transfer_rate * (ambient_temp - self.temperature)
+        if hazard > 0.0:
+            self.integrity = max(0.0, self.integrity - hazard)
+        elif self.energy > config.basal_metabolism and self.integrity < config.optimal_integrity:
+            self.integrity = min(config.optimal_integrity, self.integrity + config.integrity_recovery_rate)
 
     def homeostatic_drive(self, config: PhysiologyConfig = PhysiologyConfig()) -> float:
         """Compute squared deviation from optimal physiological set-points."""
@@ -48,10 +73,21 @@ class HomeostaticState:
         """Return True when the organism has surplus energy to reproduce."""
         return self.is_alive(config) and self.energy >= config.reproduction_energy_threshold
 
-    def reproduce(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:
-        """Consume reproductive energy cost and increment offspring count if eligible."""
+    def spawn_offspring(self, config: PhysiologyConfig = PhysiologyConfig()) -> HomeostaticState | None:
+        """Consume reproductive energy and return a new offspring state if eligible."""
         if not self.can_reproduce(config):
-            return False
+            return None
         self.energy = max(0.0, self.energy - config.reproduction_cost)
         self.offspring_count += 1
-        return True
+        return HomeostaticState(
+            energy=min(config.max_energy, config.reproduction_cost),
+            temperature=self.temperature,
+            integrity=config.optimal_integrity,
+            age=0,
+            offspring_count=0,
+            generation=self.generation + 1,
+        )
+
+    def reproduce(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:
+        """Consume reproductive energy cost and increment offspring count if eligible."""
+        return self.spawn_offspring(config) is not None
