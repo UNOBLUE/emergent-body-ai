@@ -4,6 +4,6 @@
   "phase_transition": false,
   "unexpected_result": null,
   "skipped_by_throttle": false,
-  "experiments_executed": 1,
-  "success": true
+  "experiments_executed": 0,
+  "success": false
 }
