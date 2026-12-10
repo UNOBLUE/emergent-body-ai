@@ -1,9 +1,6 @@
 # Tests for multi-segment body and muscle primitives.
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from __future__ import annotations
 
 from emergent_body_ai.body import WormBody, AntagonistMuscle
 

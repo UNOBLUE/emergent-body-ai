@@ -1,9 +1,6 @@
 # Tests for sensory primitives.
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from __future__ import annotations
 
 from emergent_body_ai.sensors import ChemicalSensor, TemperatureSensor, TouchSensor
 
