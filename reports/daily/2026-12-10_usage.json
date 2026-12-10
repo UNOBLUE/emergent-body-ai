@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-10",
+  "model": "gemini-3.5-flash",
+  "cycles": 1,
+  "api_calls": 1,
+  "input_tokens": 8031,
+  "output_tokens": 3505,
+  "total_tokens": 12466,
+  "duration_sec": 25.608
+}
