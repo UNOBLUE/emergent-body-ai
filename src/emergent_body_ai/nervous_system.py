@@ -37,11 +37,21 @@ class CTRNN:
         if len(self.eligibility_traces) != n:
             self.eligibility_traces = [[0.0] * n for _ in range(n)]
 
-    def step(self, inputs: Sequence[float], dt: float = 0.1) -> list[float]:
-        """Integrate neural dynamics for one tick and return firing rates."""
+    def step(
+        self,
+        inputs: Sequence[float],
+        dt: float = 0.1,
+        neuromod_state: float = 0.0,
+    ) -> list[float]:
+        """Integrate neural dynamics for one tick and return firing rates.
+
+        neuromod_state in [-1, 1] models serotonin/octopamine-like state switching
+        (e.g., dwelling vs roaming) by modulating neural gain.
+        """
         n = self.genome.num_neurons
+        gain = min(2.0, max(0.4, 1.0 + 0.35 * self.genome.neuromod_gain * neuromod_state))
         activations = [
-            _sigmoid(self.states[j] + self.genome.biases[j])
+            _sigmoid(gain * (self.states[j] + self.genome.biases[j]))
             for j in range(n)
         ]
 

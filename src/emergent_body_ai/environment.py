@@ -112,3 +112,30 @@ class Environment2D:
                 remaining.append(n)
         self.nutrients = remaining
         return gained
+
+    def shift_environment(
+        self,
+        rng: random.Random,
+        new_temp_gradient_x: float | None = None,
+        relocate_fraction: float = 0.6,
+    ) -> None:
+        """Dynamically shift nutrient patches and optional thermal gradient."""
+        if new_temp_gradient_x is not None:
+            self.config = EnvironmentConfig(
+                width=self.config.width,
+                height=self.config.height,
+                base_temp=self.config.base_temp,
+                temp_gradient_x=new_temp_gradient_x,
+                max_nutrients=self.config.max_nutrients,
+                nutrient_energy=self.config.nutrient_energy,
+            )
+        if not self.nutrients:
+            return
+        num_shift = max(1, int(len(self.nutrients) * min(1.0, max(0.0, relocate_fraction))))
+        for idx in range(num_shift):
+            self.nutrients[idx] = NutrientSource(
+                x=rng.uniform(1.0, self.config.width - 1.0),
+                y=rng.uniform(1.0, self.config.height - 1.0),
+                amount=self.config.nutrient_energy,
+                radius=self.nutrients[idx].radius,
+            )

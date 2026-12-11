@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Sequence
 
 from emergent_body_ai.body import SegmentedBody
 from emergent_body_ai.environment import Environment2D
@@ -59,3 +60,42 @@ class BodySensors:
             wall_contact,
             energy_deficit,
         ]
+
+
+@dataclass
+class SensoryAdapter:
+    """Nematode-like sensory adaptation (habituation) tracking running baseline.
+
+    Computes temporal difference (raw - baseline) so neural circuits respond to
+    unexpected environmental changes rather than static background levels alone.
+    """
+
+    num_channels: int = 7
+    baseline: list[float] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if len(self.baseline) != self.num_channels:
+            self.baseline = [0.0] * self.num_channels
+
+    def adapt(
+        self,
+        raw_sensory: Sequence[float],
+        adaptation_rate: float = 0.25,
+    ) -> tuple[list[float], float]:
+        """Update running sensory baseline and return (adapted_inputs, change_magnitude)."""
+        alpha = min(1.0, max(0.01, adaptation_rate))
+        adapted: list[float] = []
+        sq_diff = 0.0
+        for idx in range(min(self.num_channels, len(raw_sensory))):
+            val = float(raw_sensory[idx])
+            diff = val - self.baseline[idx]
+            sq_diff += diff * diff
+            self.baseline[idx] = (1.0 - alpha) * self.baseline[idx] + alpha * val
+            # Combine sustained input with temporal contrast (habituation)
+            adapted.append(val + 0.5 * diff)
+        change_mag = math.sqrt(sq_diff / max(1, len(adapted)))
+        return adapted, change_mag
+
+    def reset(self) -> None:
+        """Reset sensory adaptation baseline (for ablation tests)."""
+        self.baseline = [0.0] * self.num_channels

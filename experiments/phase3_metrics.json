@@ -1,0 +1,54 @@
+{
+  "1_baseline_fixed": {
+    "condition": "1_baseline_fixed",
+    "steps": 600,
+    "final_population": 40,
+    "total_births": 831,
+    "max_generation": 23,
+    "mean_homeostatic_drive": 0.098425,
+    "post_shift_mean_drive": 0.089549,
+    "spatial_coverage": 1.0,
+    "mean_adaptation_rate": 0.245259,
+    "mean_neuromod_gain": 1.455002,
+    "final_genetic_diversity": 0.258929
+  },
+  "2_plasticity_only": {
+    "condition": "2_plasticity_only",
+    "steps": 600,
+    "final_population": 40,
+    "total_births": 1037,
+    "max_generation": 32,
+    "mean_homeostatic_drive": 0.09964,
+    "post_shift_mean_drive": 0.098682,
+    "spatial_coverage": 1.0,
+    "mean_adaptation_rate": 0.24675,
+    "mean_neuromod_gain": 1.472658,
+    "final_genetic_diversity": 0.260408
+  },
+  "3_neuromod_adaptation": {
+    "condition": "3_neuromod_adaptation",
+    "steps": 600,
+    "final_population": 40,
+    "total_births": 690,
+    "max_generation": 20,
+    "mean_homeostatic_drive": 0.104619,
+    "post_shift_mean_drive": 0.104127,
+    "spatial_coverage": 1.0,
+    "mean_adaptation_rate": 0.409456,
+    "mean_neuromod_gain": 1.293169,
+    "final_genetic_diversity": 0.229943
+  },
+  "4_neuromod_ablated": {
+    "condition": "4_neuromod_ablated",
+    "steps": 600,
+    "final_population": 40,
+    "total_births": 811,
+    "max_generation": 22,
+    "mean_homeostatic_drive": 0.103336,
+    "post_shift_mean_drive": 0.10193,
+    "spatial_coverage": 1.0,
+    "mean_adaptation_rate": 0.36023,
+    "mean_neuromod_gain": 1.506789,
+    "final_genetic_diversity": 0.681957
+  }
+}
