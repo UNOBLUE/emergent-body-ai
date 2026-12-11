@@ -214,3 +214,46 @@ def test_extended_macro_events_and_directives() -> None:
     assert parse_directive_text("気候変動サイクルにして").event == "climate_oscillation"
     assert parse_directive_text("干潟を作ってください").event == "tidal_shallows"
     assert parse_directive_text("植物上陸イベント").event == "terrestrial_bloom"
+
+
+def test_obstacles_collision_sensing_and_auto_adjustment() -> None:
+    from emergent_body_ai.body import SegmentedBody
+    from emergent_body_ai.environment import Environment2D, EnvironmentConfig, Obstacle
+    from emergent_body_ai.physiology import HomeostaticState
+    from emergent_body_ai.sensors import BodySensors
+
+    rng = random.Random(77)
+    env = Environment2D(config=EnvironmentConfig(width=20.0, height=20.0, obstacle_count=3))
+    env.spawn_obstacles(rng)
+    assert len(env.obstacles) == 3
+
+    env.obstacles = [Obstacle(x=10.0, y=10.0, radius=1.0)]
+    nx, ny, impact = env.resolve_obstacle_collision(10.5, 10.0, body_radius=0.25)
+    assert nx >= 11.24
+    assert impact > 0.0
+
+    # BodySensors detects obstacle proximity in contact channel (index 5)
+    g = Genome.random(rng, num_inputs=9)
+    body = SegmentedBody(x=11.5, y=10.0)
+    vec = BodySensors.sense(body, env, HomeostaticState(), g)
+    assert vec[5] > 0.0
+
+    # Controller automatically adjusts obstacle_count based on regime
+    ctrl = EnvironmentController(strategy="adaptive")
+    stagnant = EvolutionState(
+        epoch=5, population=35, births_in_epoch=30, mean_fitness=0.8, mean_drive=0.1,
+        genetic_diversity=0.15, morphological_diversity=0.15, mean_complexity=1.2,
+        map_elites_coverage=0.1, spatial_coverage=0.8, mean_plasticity=0.01,
+    )
+    stag_a = EvolutionStateEstimator.analyze(stagnant, stagnant)
+    p1 = ctrl.propose(EnvironmentParameters(obstacle_count=0), stagnant, stag_a, rng)
+    assert p1.obstacle_count > 0
+
+    endangered = EvolutionState(
+        epoch=5, population=6, births_in_epoch=1, mean_fitness=0.2, mean_drive=0.4,
+        genetic_diversity=0.2, morphological_diversity=0.2, mean_complexity=1.0,
+        map_elites_coverage=0.1, spatial_coverage=0.5, mean_plasticity=0.0,
+    )
+    end_a = EvolutionStateEstimator.analyze(endangered)
+    p2 = ctrl.validate(ctrl.propose(p1, endangered, end_a, rng), endangered, end_a)
+    assert p2.obstacle_count == 0

@@ -17,6 +17,15 @@ class NutrientSource:
     radius: float = 1.2
 
 
+@dataclass
+class Obstacle:
+    """A physical obstacle (rock/reef/barrier) in 2D space."""
+
+    x: float
+    y: float
+    radius: float = 1.1
+
+
 @dataclass(frozen=True)
 class SensoryReading:
     """Local environmental sensory inputs perceived at an organism's position."""
@@ -44,14 +53,16 @@ class EnvironmentConfig:
     ground_friction: float = 0.0
     gravity: float = 0.0
     desiccation_hazard: float = 0.0
+    obstacle_count: int = 0
 
 
 @dataclass
 class Environment2D:
-    """2D continuous space with nutrient patches and spatial temperature gradient."""
+    """2D continuous space with nutrient patches, obstacles, and spatial temperature gradient."""
 
     config: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     nutrients: list[NutrientSource] = field(default_factory=list)
+    obstacles: list[Obstacle] = field(default_factory=list)
 
     def spawn_nutrients(self, rng: random.Random, count: int | None = None) -> None:
         """Populate nutrient patches up to max_nutrients."""
@@ -118,6 +129,63 @@ class Environment2D:
         self.nutrients = remaining
         return gained
 
+    def spawn_obstacles(self, rng: random.Random, count: int | None = None) -> None:
+        """Adjust physical obstacles to match target count."""
+        target = max(0, self.config.obstacle_count if count is None else count)
+        if len(self.obstacles) > target:
+            self.obstacles = self.obstacles[:target]
+            return
+        while len(self.obstacles) < target:
+            self.obstacles.append(
+                Obstacle(
+                    x=rng.uniform(2.0, self.config.width - 2.0),
+                    y=rng.uniform(2.0, self.config.height - 2.0),
+                    radius=rng.uniform(0.85, 1.35),
+                )
+            )
+
+    def nearest_obstacle_at(self, x: float, y: float) -> tuple[float, float, float]:
+        """Return unit direction (dx, dy) toward nearest obstacle and proximity signal."""
+        if not self.obstacles:
+            return 0.0, 0.0, 0.0
+        nearest = min(
+            self.obstacles,
+            key=lambda o: (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y),
+        )
+        dx = nearest.x - x
+        dy = nearest.y - y
+        dist = math.hypot(dx, dy)
+        surface_dist = max(0.0, dist - nearest.radius)
+        proximity = max(0.0, (2.0 - surface_dist) / 2.0) if surface_dist < 2.0 else 0.0
+        if dist < 1e-9:
+            return 0.0, 0.0, 1.0
+        return dx / dist, dy / dist, proximity
+
+    def resolve_obstacle_collision(
+        self,
+        x: float,
+        y: float,
+        body_radius: float = 0.25,
+    ) -> tuple[float, float, float]:
+        """Push coordinates out of any overlapping obstacle and return (nx, ny, impact)."""
+        nx, ny = x, y
+        impact = 0.0
+        for obs in self.obstacles:
+            dx = nx - obs.x
+            dy = ny - obs.y
+            dist = math.hypot(dx, dy)
+            min_dist = obs.radius + body_radius
+            if dist < min_dist:
+                if dist < 1e-9:
+                    nx = obs.x + min_dist
+                    ny = obs.y
+                else:
+                    nx = obs.x + (dx / dist) * min_dist
+                    ny = obs.y + (dy / dist) * min_dist
+                impact = max(impact, min(1.0, (min_dist - dist) / max(0.1, min_dist)))
+        cx, cy = self.clamp_position(nx, ny)
+        return cx, cy, impact
+
     def shift_environment(
         self,
         rng: random.Random,
@@ -133,6 +201,12 @@ class Environment2D:
                 temp_gradient_x=new_temp_gradient_x,
                 max_nutrients=self.config.max_nutrients,
                 nutrient_energy=self.config.nutrient_energy,
+                biome=self.config.biome,
+                viscosity=self.config.viscosity,
+                ground_friction=self.config.ground_friction,
+                gravity=self.config.gravity,
+                desiccation_hazard=self.config.desiccation_hazard,
+                obstacle_count=self.config.obstacle_count,
             )
         if not self.nutrients:
             return
@@ -165,4 +239,5 @@ class Environment2D:
             ground_friction=friction,
             gravity=grav,
             desiccation_hazard=hazard,
+            obstacle_count=self.config.obstacle_count,
         )

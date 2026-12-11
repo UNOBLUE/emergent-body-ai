@@ -210,6 +210,7 @@ def run_daily_cycle(
 
     env = Environment2D(config=env_cfg)
     env.spawn_nutrients(rng)
+    env.spawn_obstacles(rng)
 
     if cp.organisms:
         organisms = [
@@ -264,6 +265,7 @@ def run_daily_cycle(
                     relocate_fraction=0.5,
                 )
             env.spawn_nutrients(rng)
+            env.spawn_obstacles(rng)
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
             positions = [
@@ -302,6 +304,9 @@ def run_daily_cycle(
                     dt=0.1,
                 )
                 org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
+                org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
+                    org.body.x, org.body.y, body_radius=org.genome.body_width
+                )
 
                 morph_mult = org.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale
                 step_cfg = PhysiologyConfig(
@@ -321,6 +326,7 @@ def run_daily_cycle(
                 hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
                 if kin_nearby:
                     hazard *= 0.80
+                hazard += 0.015 * obs_impact
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
 
                 gained = env.forage(org.body.x, org.body.y, reach=1.3)
@@ -461,6 +467,7 @@ def run_daily_cycle(
                             for o in organisms
                         ],
                         predation_events=predation_events_in_cycle,
+                        obstacles=[(round(obs.x, 3), round(obs.y, 3), round(obs.radius, 3)) for obs in env.obstacles],
                     )
                 )
             if local_step % 10 == 0:
@@ -691,7 +698,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 4. 次回に向けた環境パラメータ\n"
-        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`\n"
+        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`\n"
         f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
         f"---\n\n"
         f"### メール返信による指示方法\n"
