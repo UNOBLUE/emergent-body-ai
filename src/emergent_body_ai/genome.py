@@ -12,6 +12,9 @@ def _clamp(value: float, low: float, high: float) -> float:
     return min(high, max(low, value))
 
 
+APPENDAGE_TYPES: tuple[str, ...] = ("none", "fin", "limb", "bristle")
+
+
 @dataclass
 class Genome:
     """Integrated body, sensory, neural (CTRNN), and physiological genome."""
@@ -39,6 +42,10 @@ class Genome:
     adaptation_rate: float = 0.25
     neuromod_gain: float = 0.8
     exploration_drive_bias: float = 0.5
+    body_width: float = 0.25
+    appendage_type: str = "none"
+    predation_trait: float = 0.0
+    desiccation_resistance: float = 0.2
 
     @classmethod
     def random(
@@ -117,6 +124,10 @@ class Genome:
             adaptation_rate=self.adaptation_rate,
             neuromod_gain=self.neuromod_gain,
             exploration_drive_bias=self.exploration_drive_bias,
+            body_width=self.body_width,
+            appendage_type=self.appendage_type,
+            predation_trait=self.predation_trait,
+            desiccation_resistance=self.desiccation_resistance,
         )
 
     def mutate(
@@ -125,6 +136,8 @@ class Genome:
         mutation_rate: float = 0.15,
         mutation_std: float = 0.25,
         mutate_plasticity: bool = True,
+        mutate_morphology: bool = False,
+        max_segments: int = 5,
     ) -> Genome:
         """Return a mutated offspring genome."""
         child = self.copy()
@@ -166,10 +179,10 @@ class Genome:
             for row in child.output_weights
         ]
 
-        # Rare structural mutation of body segment count within [3, 5]
+        # Rare structural mutation of body segment count within [3, max_segments]
         if rng.random() < mutation_rate * 0.15:
             delta = rng.choice([-1, 1])
-            new_segs = int(_clamp(child.num_segments + delta, 3, 5))
+            new_segs = int(_clamp(child.num_segments + delta, 3, max_segments))
             if new_segs != child.num_segments:
                 child.num_segments = new_segs
                 target_muscles = (new_segs - 1) * 2
@@ -180,7 +193,25 @@ class Genome:
                 if len(child.output_weights) > target_muscles:
                     child.output_weights = child.output_weights[:target_muscles]
 
+        if mutate_morphology:
+            child.body_width = maybe_pert(child.body_width, 0.15, 0.60, 0.04)
+            child.predation_trait = maybe_pert(child.predation_trait, 0.0, 1.0, 0.10)
+            child.desiccation_resistance = maybe_pert(child.desiccation_resistance, 0.0, 1.0, 0.10)
+            if rng.random() < mutation_rate * 0.25:
+                child.appendage_type = rng.choice(APPENDAGE_TYPES)
+
         return child
+
+    def morphological_complexity(self) -> float:
+        """Estimate structural complexity from segments, appendages, and specialized traits."""
+        app_bonus = 0.0 if self.appendage_type == "none" else 1.0
+        return (
+            (self.num_segments - 3) * 0.5
+            + app_bonus
+            + self.body_width * 1.5
+            + self.predation_trait * 0.8
+            + self.desiccation_resistance * 0.8
+        )
 
     def to_vector(self) -> list[float]:
         """Flatten continuous and structural parameters into a numeric vector."""
@@ -200,6 +231,10 @@ class Genome:
             self.adaptation_rate,
             self.neuromod_gain,
             self.exploration_drive_bias,
+            self.body_width,
+            float(APPENDAGE_TYPES.index(self.appendage_type) if self.appendage_type in APPENDAGE_TYPES else 0),
+            self.predation_trait,
+            self.desiccation_resistance,
         ]
         vec.extend(self.taus)
         vec.extend(self.biases)

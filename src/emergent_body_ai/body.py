@@ -16,11 +16,13 @@ class SegmentedBody:
     heading: float = 0.0
     num_segments: int = 4
     segment_length: float = 0.35
+    body_width: float = 0.25
+    appendage_type: str = "none"
     joint_angles: list[float] = field(default_factory=list)
     total_distance: float = 0.0
 
     def __post_init__(self) -> None:
-        self.num_segments = min(5, max(3, self.num_segments))
+        self.num_segments = min(7, max(3, self.num_segments))
         num_joints = self.num_segments - 1
         if len(self.joint_angles) != num_joints:
             self.joint_angles = [0.0] * num_joints
@@ -31,6 +33,8 @@ class SegmentedBody:
         right_muscles: Sequence[float],
         muscle_strength: float = 1.0,
         viscosity: float = 0.85,
+        ground_friction: float = 0.0,
+        gravity: float = 0.0,
         dt: float = 0.1,
     ) -> tuple[float, float, float]:
         """Update joint angles from antagonistic muscles and integrate viscous motion.
@@ -58,11 +62,29 @@ class SegmentedBody:
             undulation_sum += abs(new_angle - prev_angle)
             angle_sum += new_angle
 
-        # Anisotropic drag propulsion: undulatory joint motion + active muscle thrust
+        # Anisotropic drag propulsion + biome-dependent appendage physics
         safe_visc = max(0.1, viscosity)
         active_effort = effort / max(1, num_joints)
         undulation_rate = undulation_sum / max(1, num_joints)
-        forward_speed = (undulation_rate * 2.8 + active_effort * 0.25) * muscle_strength / safe_visc
+
+        appendage_mult = 1.0
+        if self.appendage_type == "fin":
+            # Fins excel in viscous water, drag on land
+            appendage_mult = 1.35 * (1.0 - 0.5 * ground_friction)
+        elif self.appendage_type == "limb":
+            # Limbs excel under gravity/ground friction, less efficient in deep water
+            appendage_mult = 0.80 + 0.70 * ground_friction
+        elif self.appendage_type == "bristle":
+            appendage_mult = 1.0 + 0.30 * ground_friction
+
+        gravity_drag = 1.0 / (1.0 + 0.35 * gravity)
+        forward_speed = (
+            (undulation_rate * 2.8 + active_effort * 0.25)
+            * muscle_strength
+            * appendage_mult
+            * gravity_drag
+            / safe_visc
+        )
         mean_angle = angle_sum / max(1, num_joints)
         turn_rate = mean_angle * 1.4 / safe_visc
 
