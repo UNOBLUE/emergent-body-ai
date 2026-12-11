@@ -1,0 +1,11 @@
+{
+  "steps": 600,
+  "final_population": 40,
+  "total_births": 515,
+  "max_generation": 24,
+  "mean_homeostatic_drive": 0.135418,
+  "initial_genetic_diversity": 1.371448,
+  "final_genetic_diversity": 0.596219,
+  "active_lineages": 3,
+  "mean_distance_traveled": 15.5206
+}
