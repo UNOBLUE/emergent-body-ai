@@ -41,12 +41,14 @@ class BodySensors:
         temp_error = (state.temperature - phys_cfg.optimal_temp) * genome.thermo_sensitivity
         temp_lateral = (-reading.temp_gradient_x * sin_h + reading.temp_gradient_y * cos_h) * 20.0 * genome.thermo_sensitivity
 
-        # Wall/boundary proximity sensor (peaks at 1.0 when touching arena bounds)
+        # Wall/boundary + obstacle proximity sensor (peaks at 1.0 when touching)
         margin = 1.5
         dx_wall = min(body.x, max(0.0, env.config.width - body.x))
         dy_wall = min(body.y, max(0.0, env.config.height - body.y))
         nearest_wall = min(dx_wall, dy_wall)
-        wall_contact = max(0.0, (margin - nearest_wall) / margin) * genome.contact_sensitivity
+        wall_prox = max(0.0, (margin - nearest_wall) / margin)
+        _, _, obs_prox = env.nearest_obstacle_at(body.x, body.y)
+        wall_contact = max(wall_prox, obs_prox) * genome.contact_sensitivity
 
         # Internal energy deficit cue
         energy_deficit = max(0.0, phys_cfg.optimal_energy - state.energy)

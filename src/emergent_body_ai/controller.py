@@ -25,6 +25,7 @@ class EnvironmentParameters:
     mutation_rate_boost: float = 1.0
     metabolic_efficiency_scale: float = 1.0
     environment_volatility: float = 0.0
+    obstacle_count: int = 0
 
     @classmethod
     def from_env_config(cls, cfg: EnvironmentConfig) -> EnvironmentParameters:
@@ -37,6 +38,7 @@ class EnvironmentParameters:
             ground_friction=cfg.ground_friction,
             gravity=cfg.gravity,
             desiccation_hazard=cfg.desiccation_hazard,
+            obstacle_count=cfg.obstacle_count,
         )
 
     def apply_to_config(self, base: EnvironmentConfig) -> EnvironmentConfig:
@@ -52,6 +54,7 @@ class EnvironmentParameters:
             ground_friction=self.ground_friction,
             gravity=self.gravity,
             desiccation_hazard=self.desiccation_hazard,
+            obstacle_count=self.obstacle_count,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -68,6 +71,7 @@ class EnvironmentParameters:
             "mutation_rate_boost": self.mutation_rate_boost,
             "metabolic_efficiency_scale": self.metabolic_efficiency_scale,
             "environment_volatility": self.environment_volatility,
+            "obstacle_count": self.obstacle_count,
         }
 
     @classmethod
@@ -85,6 +89,7 @@ class EnvironmentParameters:
             mutation_rate_boost=float(data.get("mutation_rate_boost", 1.0)),  # type: ignore[arg-type]
             metabolic_efficiency_scale=float(data.get("metabolic_efficiency_scale", 1.0)),  # type: ignore[arg-type]
             environment_volatility=float(data.get("environment_volatility", 0.0)),  # type: ignore[arg-type]
+            obstacle_count=int(data.get("obstacle_count", 0)),  # type: ignore[arg-type]
         )
 
 
@@ -247,12 +252,14 @@ class EnvironmentController:
                 ground_friction=round(rng.uniform(0.0, 0.75), 3),
                 gravity=round(rng.uniform(0.0, 0.7), 3),
                 desiccation_hazard=round(rng.uniform(0.0, 0.006), 4),
+                obstacle_count=rng.randint(0, 8),
             )
 
         # Adaptive rule-based scaffolding controller
         if analysis.regime == "endangered":
-            # Ease selection pressure to prevent extinction
+            # Ease selection pressure and remove obstacles to prevent extinction
             return EnvironmentParameters(
+                base_temp=current.base_temp,
                 temp_gradient_x=round(current.temp_gradient_x * 0.7, 4),
                 max_nutrients=min(22, current.max_nutrients + 4),
                 nutrient_energy=min(0.55, round(current.nutrient_energy + 0.05, 3)),
@@ -260,13 +267,14 @@ class EnvironmentController:
                 ground_friction=max(0.0, round(current.ground_friction - 0.15, 3)),
                 gravity=max(0.0, round(current.gravity - 0.15, 3)),
                 desiccation_hazard=max(0.0, round(current.desiccation_hazard * 0.5, 4)),
+                obstacle_count=max(0, current.obstacle_count - 3),
             )
 
         if analysis.regime in ("stagnant", "converged"):
-            # Do NOT auto-trigger macro-events; adjust continuous parameters only.
-            # Introduce thermal/nutrient variation while keeping marine era until mature.
+            # Do NOT auto-trigger macro-events; adjust continuous parameters and obstacles.
             flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
             can_shallow = state.epoch >= 20 and state.map_elites_coverage >= 0.45
+            next_obs = 4 if current.obstacle_count == 0 else min(8, current.obstacle_count + 2)
             return EnvironmentParameters(
                 base_temp=current.base_temp,
                 temp_gradient_x=round(_clamp(flipped_grad * 1.15, -0.035, 0.035), 4),
@@ -278,10 +286,18 @@ class EnvironmentController:
                 desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.0002 if can_shallow else 0.0), 5)),
                 active_event=current.active_event,
                 mutation_rate_boost=current.mutation_rate_boost,
+                metabolic_efficiency_scale=current.metabolic_efficiency_scale,
+                environment_volatility=current.environment_volatility,
+                obstacle_count=next_obs,
             )
 
-        # Thriving: preserve marine era early on; only gradually scaffold toward shallow water once mature
+        # Thriving: introduce or adjust obstacles when population is well-adapted
         mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
+        next_obs = current.obstacle_count
+        if state.spatial_coverage >= 0.75 and current.obstacle_count < 6:
+            next_obs = min(6, current.obstacle_count + 2)
+        elif state.mean_drive > 0.18 and current.obstacle_count > 0:
+            next_obs = max(0, current.obstacle_count - 1)
         return EnvironmentParameters(
             base_temp=current.base_temp,
             temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.004, 0.004), -0.03, 0.03), 4),
@@ -293,6 +309,9 @@ class EnvironmentController:
             desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.00015 if mature_marine else 0.0), 5)),
             active_event=current.active_event,
             mutation_rate_boost=current.mutation_rate_boost,
+            metabolic_efficiency_scale=current.metabolic_efficiency_scale,
+            environment_volatility=current.environment_volatility,
+            obstacle_count=next_obs,
         )
 
     def validate(
@@ -315,6 +334,7 @@ class EnvironmentController:
                 desiccation_hazard=min(0.002, proposed.desiccation_hazard),
                 active_event="none",
                 mutation_rate_boost=1.0,
+                obstacle_count=0,
             )
         return proposed
 

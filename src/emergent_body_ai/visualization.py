@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Sequence
 
@@ -230,6 +230,7 @@ class FrameSnapshot:
     nutrients: list[tuple[float, float]]
     organisms: list[FrameOrganism]
     predation_events: int = 0
+    obstacles: list[tuple[float, float, float]] = field(default_factory=list)
 
 
 def _temp_to_rgb(temp: float) -> tuple[int, int, int]:
@@ -297,9 +298,15 @@ def render_evolution_gif(
         draw.text((20, 18), header, fill=(30, 41, 59))
         draw.text(
             (20, pad_top + arena_px + 12),
-            "Blue/Purple: Forager  |  Red: Predator  |  Green: Nutrient",
+            "Blue/Purple: Forager | Red: Predator | Green: Nutrient | Gray: Obstacle",
             fill=(71, 85, 105),
         )
+
+        for ox, oy, orad in frame.obstacles:
+            px = pad_x + (ox / max(1e-9, width)) * arena_px
+            py = pad_top + arena_px - (oy / max(1e-9, height)) * arena_px
+            rpx = max(4.0, (orad / max(1e-9, width)) * arena_px)
+            draw.ellipse([px - rpx, py - rpx, px + rpx, py + rpx], fill=(148, 163, 184), outline=(71, 85, 105), width=2)
 
         for nx, ny in frame.nutrients:
             px = pad_x + (nx / max(1e-9, width)) * arena_px
