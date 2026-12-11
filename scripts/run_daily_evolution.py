@@ -59,6 +59,7 @@ JST = dt.timezone(dt.timedelta(hours=9))
 @dataclass
 class DailyOrganism:
     agent_id: int
+    root_id: int
     genome: Genome
     body: SegmentedBody
     brain: CTRNN
@@ -69,6 +70,7 @@ class DailyOrganism:
 
 def _build_organism(
     agent_id: int,
+    root_id: int,
     genome: Genome,
     x: float,
     y: float,
@@ -77,6 +79,7 @@ def _build_organism(
 ) -> DailyOrganism:
     return DailyOrganism(
         agent_id=agent_id,
+        root_id=root_id,
         genome=genome,
         body=SegmentedBody(
             x=x,
@@ -122,6 +125,7 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
     clones = [
         _build_organism(
             idx + 1,
+            o.root_id,
             o.genome.copy(),
             rng.uniform(3.0, cfg.width - 3.0),
             rng.uniform(3.0, cfg.height - 3.0),
@@ -209,7 +213,7 @@ def run_daily_cycle(
 
     if cp.organisms:
         organisms = [
-            _build_organism(s.agent_id, s.genome, s.x, s.y, s.heading, s.state)
+            _build_organism(s.agent_id, s.root_id, s.genome, s.x, s.y, s.heading, s.state)
             for s in cp.organisms
         ]
     else:
@@ -218,6 +222,7 @@ def run_daily_cycle(
             g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=9, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
+                    cp.next_agent_id,
                     cp.next_agent_id,
                     g,
                     rng.uniform(3.0, env_cfg.width - 3.0),
@@ -243,6 +248,7 @@ def run_daily_cycle(
     last_analysis = None
     last_reward = 0.0
     local_step = 0
+    predation_events_in_cycle = 0
     mut_rate = 0.15 * cp.env_params.mutation_rate_boost
 
     for _ in range(epochs):
@@ -343,6 +349,7 @@ def run_daily_cycle(
                     next_orgs.append(
                         _build_organism(
                             cp.next_agent_id,
+                            org.root_id,
                             child_genome,
                             ox,
                             oy,
@@ -375,6 +382,7 @@ def run_daily_cycle(
                             prey.state,
                             phys_cfg,
                         ) > 0.0:
+                            predation_events_in_cycle += 1
                             break
 
             next_orgs = [o for o in next_orgs if o.state.is_alive(phys_cfg)]
@@ -389,6 +397,7 @@ def run_daily_cycle(
                 if elite is not None:
                     organisms.append(
                         _build_organism(
+                            cp.next_agent_id,
                             cp.next_agent_id,
                             elite.mutate(
                                 rng,
@@ -439,6 +448,7 @@ def run_daily_cycle(
                             )
                             for o in organisms
                         ],
+                        predation_events=predation_events_in_cycle,
                     )
                 )
             if local_step % 10 == 0:
@@ -495,7 +505,7 @@ def run_daily_cycle(
     unseen = _evaluate_unseen(organisms, seed=seed_base + cp.day_count)
     cp.day_count += 1
     cp.organisms = [
-        SavedOrganism(o.agent_id, o.body.x, o.body.y, o.body.heading, o.genome, o.state)
+        SavedOrganism(o.agent_id, o.body.x, o.body.y, o.body.heading, o.genome, o.state, root_id=o.root_id)
         for o in organisms
     ]
     cp.archive = archive
@@ -504,6 +514,57 @@ def run_daily_cycle(
     mean_neurons = round(sum(o.genome.num_neurons for o in organisms) / len(organisms), 2) if organisms else 0.0
     mean_segments = round(sum(o.genome.num_segments for o in organisms) / len(organisms), 2) if organisms else 0.0
     app_dist = dict(Counter(o.genome.appendage_type for o in organisms))
+    predator_count = sum(1 for o in organisms if o.genome.predation_trait >= 0.35)
+
+    # Dominant lineage & mutation highlights
+    dominant_lineage_desc = "該当なし"
+    news_items: list[str] = []
+    if organisms:
+        root_counts = Counter(o.root_id for o in organisms)
+        dom_root, dom_cnt = root_counts.most_common(1)[0]
+        dom_orgs = [o for o in organisms if o.root_id == dom_root]
+        dom_segs = round(sum(o.genome.num_segments for o in dom_orgs) / len(dom_orgs), 1)
+        dom_neus = round(sum(o.genome.num_neurons for o in dom_orgs) / len(dom_orgs), 1)
+        dom_app = Counter(o.genome.appendage_type for o in dom_orgs).most_common(1)[0][0]
+        dom_pred = round(sum(o.genome.predation_trait for o in dom_orgs) / len(dom_orgs), 2)
+        dom_lr = round(sum(o.genome.learning_rate for o in dom_orgs) / len(dom_orgs), 3)
+        share_pct = round(100.0 * dom_cnt / len(organisms), 1)
+
+        shifts: list[str] = []
+        if abs(dom_segs - 4.0) >= 0.2:
+            shifts.append(f"体節 4→{dom_segs}")
+        if dom_app != "none":
+            shifts.append(f"付属肢 none→{dom_app}")
+        if abs(dom_neus - 6.0) >= 0.2:
+            shifts.append(f"ニューロン 6→{dom_neus}")
+        if dom_pred >= 0.35:
+            shifts.append(f"捕食化 (trait={dom_pred})")
+        shift_text = ", ".join(shifts) if shifts else "初期線虫型を維持しつつ結合重みを最適化"
+        dominant_lineage_desc = (
+            f"系統 #{dom_root}（集団の {share_pct}% / {dom_cnt}体）: {shift_text}（学習率={dom_lr}）"
+        )
+
+        # Milestone detection (reported once when first achieved)
+        def check_milestone(key: str, cond: bool, msg: str) -> None:
+            if cond and key not in cp.milestones_reached:
+                cp.milestones_reached.append(key)
+                news_items.append(f"【初出現】{msg}")
+
+        check_milestone("first_predator", predator_count > 0, f"他個体を食べる捕食形質（predation_trait>=0.35）の個体が初出現（{predator_count}体）")
+        check_milestone("first_predation_event", predation_events_in_cycle > 0, f"シミュレーション上で初の捕食行動が発生（{predation_events_in_cycle}回）")
+        check_milestone("first_segment_5plus", any(o.genome.num_segments >= 5 for o in organisms), "5体節以上の多節個体が初出現")
+        check_milestone("first_neuron_8plus", any(o.genome.num_neurons >= 8 for o in organisms), "8ニューロン以上の複雑な神経回路が初出現")
+        for app_t, jp_name in (("bristle", "剛毛 (bristle)"), ("fin", "ヒレ (fin)"), ("limb", "肢芽 (limb)")):
+            check_milestone(f"first_app_{app_t}", any(o.genome.appendage_type == app_t for o in organisms), f"付属肢「{jp_name}」が初出現")
+
+    prev_summary = cp.history[-1] if cp.history else None
+    prev_preds = int(prev_summary.get("predator_count", 0)) if prev_summary else 0  # type: ignore[arg-type]
+    if predator_count > prev_preds and "【初出現】" not in "".join(news_items):
+        news_items.append(f"捕食形質個体が前回 {prev_preds}体 → 今回 {predator_count}体 に増加")
+    if predation_events_in_cycle > 0 and not any("初の捕食行動" in n for n in news_items):
+        news_items.append(f"今回のサイクルで {predation_events_in_cycle}回 の捕食が発生")
+    if not news_items:
+        news_items.append("特筆すべき新イベントなし（既存系統の微調整が進行中）")
 
     summary = {
         "day": cp.day_count,
@@ -519,6 +580,10 @@ def run_daily_cycle(
         "mean_neurons": mean_neurons,
         "mean_segments": mean_segments,
         "appendage_distribution": app_dist,
+        "predator_count": predator_count,
+        "predation_events": predation_events_in_cycle,
+        "dominant_lineage": dominant_lineage_desc,
+        "evolution_news": news_items,
         "map_elites_coverage": round(archive.coverage(), 4),
         "genetic_diversity": round(genetic_diversity([o.genome for o in organisms]), 6),
         "unseen_survival_rate": unseen["unseen_survival_rate"],
@@ -526,7 +591,6 @@ def run_daily_cycle(
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
     }
-    prev_summary = cp.history[-1] if cp.history else None
     recommended_event = recommend_macro_event(cp.stagnation_streak, cp.env_params, rng)
     summary["recommended_event"] = recommended_event
     cp.history.append(summary)
@@ -598,14 +662,19 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **遺伝的多様性** | {_delta_str(s, prev, 'genetic_diversity', 4)} |\n"
         f"| **未知環境 生存率** | {_delta_str(s, prev, 'unseen_survival_rate', 3)} |\n"
         f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n\n"
-        f"## 2. 進化サマリー\n"
+        f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
+        f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
+        f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回\n"
+        + "".join(f"- **速報**: {item}\n" for item in s.get("evolution_news", []))  # type: ignore[union-attr]
+        + "\n"
+        f"## 3. 進化サマリー\n"
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
         f"- **生存個体数 / 累計出生数 / 最大世代**: `{s['population']}` / `{s['total_births']}` / `{s['max_generation']}`\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}`\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
-        f"## 3. 次回に向けた環境パラメータ\n"
+        f"## 4. 次回に向けた環境パラメータ\n"
         f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`\n"
         f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
         f"---\n\n"

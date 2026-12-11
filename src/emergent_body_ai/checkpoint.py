@@ -22,10 +22,12 @@ class SavedOrganism:
     heading: float
     genome: Genome
     state: HomeostaticState
+    root_id: int = 1
 
     def to_dict(self) -> dict[str, object]:
         return {
             "agent_id": self.agent_id,
+            "root_id": self.root_id,
             "x": round(self.x, 4),
             "y": round(self.y, 4),
             "heading": round(self.heading, 6),
@@ -35,8 +37,10 @@ class SavedOrganism:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> SavedOrganism:
+        aid = int(data["agent_id"])  # type: ignore[arg-type]
         return cls(
-            agent_id=int(data["agent_id"]),  # type: ignore[arg-type]
+            agent_id=aid,
+            root_id=int(data.get("root_id", aid)),  # type: ignore[arg-type]
             x=float(data["x"]),  # type: ignore[arg-type]
             y=float(data["y"]),  # type: ignore[arg-type]
             heading=float(data["heading"]),  # type: ignore[arg-type]
@@ -62,6 +66,7 @@ class EvolutionCheckpoint:
     archive: MAPElitesArchive = field(default_factory=MAPElitesArchive)
     last_evo_state: dict[str, object] | None = None
     processed_message_ids: list[str] = field(default_factory=list)
+    milestones_reached: list[str] = field(default_factory=list)
     history: list[dict[str, object]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
@@ -79,6 +84,7 @@ class EvolutionCheckpoint:
             "archive": self.archive.to_dict(),
             "last_evo_state": self.last_evo_state,
             "processed_message_ids": list(self.processed_message_ids[-50:]),
+            "milestones_reached": list(self.milestones_reached),
             "history": list(self.history[-60:]),
         }
 
@@ -112,6 +118,7 @@ class EvolutionCheckpoint:
             archive=archive,
             last_evo_state=data.get("last_evo_state") if isinstance(data.get("last_evo_state"), dict) else None,
             processed_message_ids=[str(m) for m in data.get("processed_message_ids", [])],  # type: ignore[union-attr]
+            milestones_reached=[str(m) for m in data.get("milestones_reached", [])],  # type: ignore[union-attr]
             history=list(data.get("history", [])),  # type: ignore[arg-type]
         )
 

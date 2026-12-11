@@ -124,6 +124,11 @@ def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
     assert res_day2["summary"]["total_epochs"] == 4
     assert res_day2["summary"]["total_steps"] == 120
     assert res_day2["prev_summary"] is not None
+    assert "dominant_lineage" in res_day2["summary"]
+    assert "evolution_news" in res_day2["summary"]
+    assert isinstance(res_day2["summary"]["evolution_news"], list)
+    assert "predator_count" in res_day2["summary"]
+    assert "predation_events" in res_day2["summary"]
 
     gif_path = tmp_path / "evolution.gif"
     render_evolution_gif(res_day2["frames"], gif_path)  # type: ignore[arg-type]
