@@ -30,6 +30,12 @@ class Genome:
     input_weights: list[list[float]]
     output_weights: list[list[float]]
     basal_metabolism_scale: float = 1.0
+    plasticity_enabled: bool = False
+    learning_rate: float = 0.05
+    hebbian_coeff: float = 0.6
+    oja_decay: float = 0.1
+    homeostatic_mod_gain: float = 1.0
+    memory_decay: float = 0.90
 
     @classmethod
     def random(
@@ -38,6 +44,7 @@ class Genome:
         num_segments: int = 4,
         num_neurons: int = 6,
         num_inputs: int = 7,
+        plasticity_enabled: bool = False,
     ) -> Genome:
         """Create a randomized Phase 1 genome."""
         num_muscles = max(1, (num_segments - 1) * 2)
@@ -70,6 +77,12 @@ class Genome:
             input_weights=input_weights,
             output_weights=output_weights,
             basal_metabolism_scale=rng.uniform(0.85, 1.15),
+            plasticity_enabled=plasticity_enabled,
+            learning_rate=rng.uniform(0.01, 0.15) if plasticity_enabled else 0.0,
+            hebbian_coeff=rng.uniform(0.2, 1.2),
+            oja_decay=rng.uniform(0.02, 0.25),
+            homeostatic_mod_gain=rng.uniform(0.2, 2.0),
+            memory_decay=rng.uniform(0.75, 0.96),
         )
 
     def copy(self) -> Genome:
@@ -89,6 +102,12 @@ class Genome:
             input_weights=[list(row) for row in self.input_weights],
             output_weights=[list(row) for row in self.output_weights],
             basal_metabolism_scale=self.basal_metabolism_scale,
+            plasticity_enabled=self.plasticity_enabled,
+            learning_rate=self.learning_rate,
+            hebbian_coeff=self.hebbian_coeff,
+            oja_decay=self.oja_decay,
+            homeostatic_mod_gain=self.homeostatic_mod_gain,
+            memory_decay=self.memory_decay,
         )
 
     def mutate(
@@ -96,6 +115,7 @@ class Genome:
         rng: random.Random,
         mutation_rate: float = 0.15,
         mutation_std: float = 0.25,
+        mutate_plasticity: bool = True,
     ) -> Genome:
         """Return a mutated offspring genome."""
         child = self.copy()
@@ -111,6 +131,13 @@ class Genome:
         child.thermo_sensitivity = maybe_pert(child.thermo_sensitivity, 0.1, 3.0, 0.2)
         child.contact_sensitivity = maybe_pert(child.contact_sensitivity, 0.1, 3.0, 0.2)
         child.basal_metabolism_scale = maybe_pert(child.basal_metabolism_scale, 0.6, 1.5, 0.05)
+
+        if mutate_plasticity and child.plasticity_enabled:
+            child.learning_rate = maybe_pert(child.learning_rate, 0.0, 0.30, 0.02)
+            child.hebbian_coeff = maybe_pert(child.hebbian_coeff, -1.5, 2.0, 0.15)
+            child.oja_decay = maybe_pert(child.oja_decay, 0.01, 0.50, 0.04)
+            child.homeostatic_mod_gain = maybe_pert(child.homeostatic_mod_gain, 0.0, 3.0, 0.2)
+            child.memory_decay = maybe_pert(child.memory_decay, 0.50, 0.99, 0.03)
 
         child.taus = [maybe_pert(t, 0.2, 5.0, 0.2) for t in child.taus]
         child.biases = [maybe_pert(b, -3.5, 3.5) for b in child.biases]
@@ -153,6 +180,11 @@ class Genome:
             self.thermo_sensitivity,
             self.contact_sensitivity,
             self.basal_metabolism_scale,
+            self.learning_rate,
+            self.hebbian_coeff,
+            self.oja_decay,
+            self.homeostatic_mod_gain,
+            self.memory_decay,
         ]
         vec.extend(self.taus)
         vec.extend(self.biases)
