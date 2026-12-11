@@ -27,6 +27,7 @@ class EvolutionDirective:
     friction_delta: float = 0.0
     base_temp_delta: float = 0.0
     steps_override: int | None = None
+    reset_to_ocean: bool = False
 
     def is_empty(self) -> bool:
         return (
@@ -37,6 +38,7 @@ class EvolutionDirective:
             and self.friction_delta == 0.0
             and self.base_temp_delta == 0.0
             and self.steps_override is None
+            and not self.reset_to_ocean
         )
 
 
@@ -108,6 +110,8 @@ def parse_directive_text(
     if m_steps:
         steps_override = min(500, max(20, int(m_steps.group(1))))
 
+    reset_to_ocean = "海洋時代" in body or "海に戻" in body or "reset_ocean" in lower
+
     return EvolutionDirective(
         source=source,
         raw_text=body[:500],
@@ -119,6 +123,7 @@ def parse_directive_text(
         friction_delta=friction_delta,
         base_temp_delta=base_temp_delta,
         steps_override=steps_override,
+        reset_to_ocean=reset_to_ocean,
     )
 
 
@@ -128,6 +133,19 @@ def apply_directive_to_params(
 ) -> EnvironmentParameters:
     """Apply parsed user directive onto current EnvironmentParameters."""
     updated = params
+    if directive.reset_to_ocean:
+        updated = EnvironmentParameters(
+            base_temp=0.5,
+            temp_gradient_x=updated.temp_gradient_x,
+            max_nutrients=updated.max_nutrients,
+            nutrient_energy=updated.nutrient_energy,
+            viscosity=0.85,
+            ground_friction=0.0,
+            gravity=0.0,
+            desiccation_hazard=0.0,
+            active_event=updated.active_event,
+            mutation_rate_boost=updated.mutation_rate_boost,
+        )
     if directive.event is not None:
         updated = apply_macro_event(updated, directive.event)
 

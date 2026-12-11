@@ -71,10 +71,10 @@ class Environment2D:
         cy = min(max(0.0, y), self.config.height)
         return cx, cy
 
-    def temperature_at(self, x: float, y: float) -> float:
-        """Return ambient temperature at (x, y) centered around base_temp."""
+    def temperature_at(self, x: float, y: float, seasonal_offset: float = 0.0) -> float:
+        """Return ambient temperature at (x, y) centered around base_temp plus seasonal shift."""
         mid_x = self.config.width / 2.0
-        temp = self.config.base_temp + (x - mid_x) * self.config.temp_gradient_x
+        temp = self.config.base_temp + seasonal_offset + (x - mid_x) * self.config.temp_gradient_x
         return min(1.0, max(0.0, temp))
 
     def sense_at(self, x: float, y: float) -> SensoryReading:
