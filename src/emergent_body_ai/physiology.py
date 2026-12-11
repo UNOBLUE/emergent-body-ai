@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Callable
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class HomeostaticState:
     age: int = 0
     offspring_count: int = 0
     generation: int = 0
+    genome: dict[str, float] | None = field(default=None)
 
     def step_metabolism(self, movement_cost: float = 0.0, config: PhysiologyConfig = PhysiologyConfig()) -> None:
         """Advance one simulation tick with basal and movement energy expenditure."""
@@ -65,6 +67,12 @@ class HomeostaticState:
         d_integrity = self.integrity - config.optimal_integrity
         return d_energy * d_energy + d_temp * d_temp + d_integrity * d_integrity
 
+    def fitness_score(self, config: PhysiologyConfig = PhysiologyConfig()) -> float:
+        """Compute non-negative survival fitness from homeostatic stability and energy."""
+        if not self.is_alive(config):
+            return 0.0
+        return 1.0 / (1.0 + self.homeostatic_drive(config)) + 0.25 * self.energy
+
     def is_alive(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:
         """Return False if energy/integrity depleted or lifespan exceeded."""
         return self.energy > 0.0 and self.integrity > 0.0 and self.age < config.max_age
@@ -73,12 +81,20 @@ class HomeostaticState:
         """Return True when the organism has surplus energy to reproduce."""
         return self.is_alive(config) and self.energy >= config.reproduction_energy_threshold
 
-    def spawn_offspring(self, config: PhysiologyConfig = PhysiologyConfig()) -> HomeostaticState | None:
+    def spawn_offspring(
+        self,
+        config: PhysiologyConfig = PhysiologyConfig(),
+        mutate_fn: Callable[[dict[str, float]], dict[str, float]] | None = None,
+    ) -> HomeostaticState | None:
         """Consume reproductive energy and return a new offspring state if eligible."""
         if not self.can_reproduce(config):
             return None
         self.energy = max(0.0, self.energy - config.reproduction_cost)
         self.offspring_count += 1
+        child_genome: dict[str, float] | None = None
+        if self.genome is not None:
+            copied = dict(self.genome)
+            child_genome = mutate_fn(copied) if mutate_fn is not None else copied
         return HomeostaticState(
             energy=min(config.max_energy, config.reproduction_cost),
             temperature=self.temperature,
@@ -86,6 +102,7 @@ class HomeostaticState:
             age=0,
             offspring_count=0,
             generation=self.generation + 1,
+            genome=child_genome,
         )
 
     def reproduce(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:

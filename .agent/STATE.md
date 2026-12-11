@@ -1,14 +1,14 @@
 # プロジェクト実行状態 (STATE.md)
 
 - **プロジェクトID**: `emergent-body-ai`
-- **現在のフェーズ**: `Phase 0` (`replan`)
+- **現在のフェーズ**: `Phase 1` (`ready` / Phase 0 完了)
 - **ステータス**: `active`
-- **最終実行日時 (JST)**: `2026-12-11 21:15`
+- **最終実行日時 (JST)**: `2026-12-11 21:20`
 - **連続エラー回数**: `0` （3回で自動停止）
 
 ## 直近サイクルのサマリー
-- **実施内容**: Phase 0 実験基盤（`run_phase0.py`、14件のテスト）の動作確認と構造課題（個体数上限による処理順バイアス、固定ルール移動、遺伝情報欠如、温度行動欠如）の整理を踏まえ、`.agent/PLAN.md` と `README.md` を全面再計画。最終目標を「認知機能（学習・記憶・予測・好奇心・目標形成）と自律的AIの創発、および環境制御による進化誘導（3階層ループ）」へ拡張し、Phase 0〜5 のロードマップと対照/アブレーション評価基準を策定した。
-- **変更した主要ファイル**: `.agent/PLAN.md`, `.agent/STATE.md`, `README.md`
-- **実行・評価結果**: 計画ドキュメントの改訂完了（Phase 0 ベースラインは `total_births: 291`, `max_generation: 21`, `pytest` 14件パスを確認済み）。
-- **次のサイクルの予定（再計画）**: シミュレーション可視化（個体位置・栄養源・温度・エネルギー・世代の時系列ログ・SVG/PNG出力）と Phase 0 構造課題の解消（選択バイアス修正・感覚入力インターフェース整理）を実施し、Phase 1（ゲノム・線虫型身体・CTRNN）へ移行する。
+- **実施内容**: Phase 0 残タスク（可視化パイプラインと4つの構造課題）を実装・完了。`visualization.py` による時系列スナップショット記録と SVG 軌跡・グラフ出力、`selection.py` による適応度比例・順序非依存の確率的生存選択（`next_agents[:40]` バイアス解消）、`environment.py` への `SensoryReading` / `sense_at()` 追加、`physiology.py` への `genome` 継承・変異フックと `fitness_score()` 追加、および `run_phase0.py` への温度調節行動（thermotaxis）と感覚駆動ポリシー統合を実施した。
+- **変更した主要ファイル**: `src/emergent_body_ai/environment.py`, `src/emergent_body_ai/physiology.py`, `src/emergent_body_ai/selection.py`, `src/emergent_body_ai/visualization.py`, `experiments/run_phase0.py`, `experiments/latest_metrics.json`, `experiments/trajectory.json`, `experiments/trajectory.svg`, `tests/test_physiology.py`, `tests/test_environment_and_experiment.py`, `.agent/PLAN.md`, `.agent/STATE.md`
+- **実行・評価結果**: `pytest` 19件全パス（0.12s）、`experiments/run_phase0.py` 400ステップで `final_population: 40`, `total_births: 228`, `max_generation: 16`, `mean_homeostatic_drive: 0.090676` を確認、`trajectory.svg` / `trajectory.json` を生成。
+- **次のサイクルの予定（再計画）**: Phase 1（`Genome`・線虫型3〜5節身体と対抗筋・感覚器・CTRNN による移動創発）の実装へ進む。
 - **課題・ブロッカー**: なし

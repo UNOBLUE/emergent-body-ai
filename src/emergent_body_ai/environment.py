@@ -18,6 +18,18 @@ class NutrientSource:
 
 
 @dataclass(frozen=True)
+class SensoryReading:
+    """Local environmental sensory inputs perceived at an organism's position."""
+
+    chemical_dx: float
+    chemical_dy: float
+    chemical_intensity: float
+    ambient_temperature: float
+    temp_gradient_x: float
+    temp_gradient_y: float
+
+
+@dataclass(frozen=True)
 class EnvironmentConfig:
     """Configuration for the 2D continuous simulation arena."""
 
@@ -59,6 +71,19 @@ class Environment2D:
         mid_x = self.config.width / 2.0
         temp = self.config.base_temp + (x - mid_x) * self.config.temp_gradient_x
         return min(1.0, max(0.0, temp))
+
+    def sense_at(self, x: float, y: float) -> SensoryReading:
+        """Sample chemical and thermal sensory inputs at (x, y)."""
+        chem_dx, chem_dy, chem_intensity = self.chemical_gradient_at(x, y)
+        ambient = self.temperature_at(x, y)
+        return SensoryReading(
+            chemical_dx=chem_dx,
+            chemical_dy=chem_dy,
+            chemical_intensity=chem_intensity,
+            ambient_temperature=ambient,
+            temp_gradient_x=self.config.temp_gradient_x,
+            temp_gradient_y=0.0,
+        )
 
     def chemical_gradient_at(self, x: float, y: float) -> tuple[float, float, float]:
         """Return unit direction (dx, dy) toward nearest nutrient and signal intensity."""
