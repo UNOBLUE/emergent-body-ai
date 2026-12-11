@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Sequence
 
 
@@ -204,3 +205,185 @@ def render_simulation_svg(
 
     lines.append("</svg>")
     return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class FrameOrganism:
+    """Per-frame organism body segments and traits for animated GIF rendering."""
+
+    segments: list[tuple[float, float]]
+    generation: int
+    appendage_type: str
+    predation_trait: float
+    energy: float
+
+
+@dataclass(frozen=True)
+class FrameSnapshot:
+    """Complete spatial frame at one simulation step for animation rendering."""
+
+    step: int
+    population: int
+    total_births: int
+    max_generation: int
+    mean_energy: float
+    nutrients: list[tuple[float, float]]
+    organisms: list[FrameOrganism]
+
+
+def _temp_to_rgb(temp: float) -> tuple[int, int, int]:
+    t = min(1.0, max(0.0, temp))
+    if t < 0.5:
+        ratio = t / 0.5
+        return (int(220 + 35 * ratio), int(235 + 20 * ratio), 255)
+    ratio = (t - 0.5) / 0.5
+    return (255, int(255 - 25 * ratio), int(255 - 40 * ratio))
+
+
+def render_evolution_gif(
+    frames: Sequence[FrameSnapshot],
+    out_path: Path,
+    width: float = 20.0,
+    height: float = 20.0,
+    base_temp: float = 0.5,
+    temp_gradient_x: float = 0.015,
+    active_event: str = "none",
+    duration_ms: int = 90,
+) -> Path:
+    """Render segmented organisms moving and foraging in 2D space as an animated GIF."""
+    from PIL import Image, ImageDraw
+
+    img_w, img_h = 480, 520
+    pad_x, pad_top, arena_px = 20, 52, 440
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not frames:
+        img = Image.new("RGB", (img_w, img_h), (255, 255, 255))
+        img.save(out_path, format="GIF")
+        return out_path
+
+    # Pre-render static thermal gradient background
+    bg = Image.new("RGB", (img_w, img_h), (255, 255, 255))
+    bg_draw = ImageDraw.Draw(bg)
+    bands = 22
+    band_w = arena_px / bands
+    for i in range(bands):
+        wx = (i + 0.5) * (width / bands)
+        temp = base_temp + (wx - width / 2.0) * temp_gradient_x
+        col = _temp_to_rgb(temp)
+        x0 = int(pad_x + i * band_w)
+        x1 = int(pad_x + (i + 1) * band_w) + 1
+        bg_draw.rectangle([x0, pad_top, x1, pad_top + arena_px], fill=col)
+    bg_draw.rectangle([pad_x, pad_top, pad_x + arena_px, pad_top + arena_px], outline=(100, 116, 139), width=2)
+
+    palette = [
+        (37, 99, 235),
+        (124, 58, 237),
+        (219, 39, 119),
+        (8, 145, 178),
+        (234, 88, 12),
+    ]
+
+    rendered_frames: list[Image.Image] = []
+    for frame in frames:
+        im = bg.copy()
+        draw = ImageDraw.Draw(im)
+
+        header = (
+            f"Step {frame.step} | Pop {frame.population} | Births {frame.total_births} "
+            f"| Gen {frame.max_generation} | {active_event}"
+        )
+        draw.text((20, 18), header, fill=(30, 41, 59))
+
+        for nx, ny in frame.nutrients:
+            px = pad_x + (nx / max(1e-9, width)) * arena_px
+            py = pad_top + arena_px - (ny / max(1e-9, height)) * arena_px
+            draw.ellipse([px - 5, py - 5, px + 5, py + 5], fill=(22, 163, 74), outline=(20, 83, 45))
+
+        for org in frame.organisms:
+            if not org.segments:
+                continue
+            pts = [
+                (
+                    pad_x + (sx / max(1e-9, width)) * arena_px,
+                    pad_top + arena_px - (sy / max(1e-9, height)) * arena_px,
+                )
+                for sx, sy in org.segments
+            ]
+            col = (220, 38, 38) if org.predation_trait >= 0.35 else palette[org.generation % len(palette)]
+            if len(pts) >= 2:
+                draw.line(pts, fill=col, width=3)
+            hx, hy = pts[0]
+            r = 4 if org.appendage_type != "none" else 3
+            draw.ellipse([hx - r, hy - r, hx + r, hy + r], fill=col, outline=(255, 255, 255))
+
+        rendered_frames.append(im.convert("P", palette=Image.ADAPTIVE))
+
+    rendered_frames[0].save(
+        out_path,
+        format="GIF",
+        save_all=True,
+        append_images=rendered_frames[1:],
+        duration=duration_ms,
+        loop=0,
+        optimize=True,
+    )
+    return out_path
+
+
+def render_history_trend_png(
+    history: Sequence[dict[str, object]],
+    out_path: Path,
+) -> Path:
+    """Render multi-day evolutionary trends (neurons, segments, diversity, unseen survival) as PNG."""
+    from PIL import Image, ImageDraw
+
+    w, h = 680, 320
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGB", (w, h), (255, 255, 255))
+    draw = ImageDraw.Draw(im)
+
+    draw.text((20, 12), "Long-Term Evolution Trend (Day 1 -> Latest)", fill=(30, 41, 59))
+
+    panels = [
+        (20, 40, 310, 250, "Morphology & Brain: Neurons (blue) / Segments (green)"),
+        (350, 40, 310, 250, "Adaptation: MAP-Elites (purple) / Unseen Surv (orange)"),
+    ]
+    for px, py, pw, ph, title in panels:
+        draw.rectangle([px, py, px + pw, py + ph], fill=(248, 250, 252), outline=(203, 213, 225))
+        draw.text((px + 8, py + 8), title, fill=(51, 65, 85))
+
+    if history:
+        n = len(history)
+        neurons = [float(item.get("mean_neurons", 6.0)) for item in history]  # type: ignore[arg-type]
+        segments = [float(item.get("mean_segments", 4.0)) for item in history]  # type: ignore[arg-type]
+        covs = [float(item.get("map_elites_coverage", 0.0)) for item in history]  # type: ignore[arg-type]
+        unseens = [float(item.get("unseen_survival_rate", 0.0)) for item in history]  # type: ignore[arg-type]
+
+        def draw_series(vals: list[float], x0: int, y0: int, pw: int, ph: int, vmax: float, col: tuple[int, int, int]) -> None:
+            pts: list[tuple[float, float]] = []
+            for idx, v in enumerate(vals):
+                rx = x0 + 16 + (idx / max(1, n - 1)) * (pw - 32) if n > 1 else x0 + pw / 2
+                ry = y0 + ph - 16 - (min(max(0.0, v), vmax) / max(1e-9, vmax)) * (ph - 44)
+                pts.append((rx, ry))
+            if len(pts) >= 2:
+                draw.line(pts, fill=col, width=3)
+            for rx, ry in pts:
+                draw.ellipse([rx - 4, ry - 4, rx + 4, ry + 4], fill=col)
+
+        draw_series(neurons, 20, 40, 310, 250, max(12.0, max(neurons) + 1.0), (37, 99, 235))
+        draw_series(segments, 20, 40, 310, 250, 8.0, (22, 163, 74))
+        draw_series(covs, 350, 40, 310, 250, 1.0, (124, 58, 237))
+        draw_series(unseens, 350, 40, 310, 250, 1.0, (234, 88, 12))
+
+        last = history[-1]
+        footer = (
+            f"Latest Day {last.get('day', 1)}: neurons={last.get('mean_neurons', 0)} | "
+            f"segments={last.get('mean_segments', 0)} | "
+            f"coverage={last.get('map_elites_coverage', 0)} | "
+            f"unseen_surv={last.get('unseen_survival_rate', 0)}"
+        )
+        draw.text((20, 298), footer, fill=(51, 65, 85))
+
+    im.save(out_path, format="PNG")
+    return out_path

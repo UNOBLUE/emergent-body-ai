@@ -13,11 +13,13 @@ from emergent_body_ai.controller import (
     EnvironmentController,
     EnvironmentParameters,
     apply_macro_event,
+    recommend_macro_event,
 )
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.mail_directive import apply_directive_to_params, parse_directive_text
 from emergent_body_ai.nervous_system import CTRNN
 from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+from emergent_body_ai.visualization import render_evolution_gif, render_history_trend_png
 from run_daily_evolution import run_daily_cycle
 
 
@@ -64,6 +66,29 @@ def test_macro_events_and_safety_guard() -> None:
     assert validated.active_event == "none"
     assert validated.max_nutrients >= 16
 
+    # Stagnation must NOT auto-trigger macro-events; only recommend for approval
+    stagnant_state = EvolutionState(
+        epoch=5,
+        population=35,
+        births_in_epoch=30,
+        mean_fitness=0.8,
+        mean_drive=0.1,
+        genetic_diversity=0.15,
+        morphological_diversity=0.15,
+        mean_complexity=1.2,
+        map_elites_coverage=0.1,
+        spatial_coverage=0.8,
+        mean_plasticity=0.01,
+    )
+    stag_analysis = EvolutionStateEstimator.analyze(stagnant_state, stagnant_state)
+    proposed = ctrl.propose(base, stagnant_state, stag_analysis, random.Random(3), stagnation_streak=4)
+    assert proposed.active_event == "none"
+    assert recommend_macro_event(4, base, random.Random(3)) in (
+        "cambrian_explosion",
+        "snowball_earth",
+        "meteor_impact",
+    )
+
 
 def test_mail_directive_parser_strips_quotes_and_parses_events() -> None:
     reply_email = (
@@ -98,3 +123,14 @@ def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
     assert res_day2["summary"]["day"] == 2
     assert res_day2["summary"]["total_epochs"] == 4
     assert res_day2["summary"]["total_steps"] == 120
+    assert res_day2["prev_summary"] is not None
+
+    gif_path = tmp_path / "evolution.gif"
+    render_evolution_gif(res_day2["frames"], gif_path)  # type: ignore[arg-type]
+    assert gif_path.exists()
+    assert gif_path.read_bytes()[:6] in (b"GIF87a", b"GIF89a")
+
+    trend_path = tmp_path / "trend.png"
+    render_history_trend_png(res_day2["history"], trend_path)  # type: ignore[arg-type]
+    assert trend_path.exists()
+    assert trend_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
