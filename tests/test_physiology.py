@@ -77,3 +77,21 @@ def test_homeostatic_drive_calculation() -> None:
     deviated = HomeostaticState(energy=0.5, temperature=0.4, integrity=0.8)
     expected = (0.5 - 0.7) ** 2 + (0.4 - 0.5) ** 2 + (0.8 - 1.0) ** 2
     assert abs(deviated.homeostatic_drive(cfg) - expected) < 1e-12
+
+
+def test_genome_inheritance_and_mutation_hook() -> None:
+    cfg = PhysiologyConfig(reproduction_energy_threshold=0.85, reproduction_cost=0.40)
+    parent = HomeostaticState(energy=0.9, genome={"chemotaxis_gain": 1.0})
+    child = parent.spawn_offspring(cfg, mutate_fn=lambda g: {**g, "chemotaxis_gain": g["chemotaxis_gain"] + 0.2})
+    assert child is not None
+    assert parent.genome == {"chemotaxis_gain": 1.0}
+    assert child.genome == {"chemotaxis_gain": 1.2}
+
+
+def test_fitness_score_reflects_homeostasis_and_survival() -> None:
+    cfg = PhysiologyConfig()
+    healthy = HomeostaticState(energy=0.7, temperature=0.5, integrity=1.0)
+    stressed = HomeostaticState(energy=0.2, temperature=0.9, integrity=0.4)
+    dead = HomeostaticState(energy=0.0, temperature=0.5, integrity=1.0)
+    assert healthy.fitness_score(cfg) > stressed.fitness_score(cfg) > 0.0
+    assert dead.fitness_score(cfg) == 0.0
