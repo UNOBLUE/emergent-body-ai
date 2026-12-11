@@ -1,0 +1,83 @@
+{
+  "A_fixed_environment": {
+    "strategy": "fixed",
+    "epochs": 10,
+    "total_steps": 500,
+    "final_population": 40,
+    "total_births": 701,
+    "max_generation": 35,
+    "map_elites_coverage": 0.4,
+    "map_elites_qd_score": 11.6353,
+    "final_genetic_diversity": 0.813817,
+    "final_morphological_diversity": 0.375,
+    "mean_control_reward": 1.085939,
+    "regimes_seen": [
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving"
+    ],
+    "unseen_survival_rate": 1.0,
+    "unseen_mean_drive": 0.110156
+  },
+  "B_adaptive_controller": {
+    "strategy": "adaptive",
+    "epochs": 10,
+    "total_steps": 500,
+    "final_population": 40,
+    "total_births": 617,
+    "max_generation": 20,
+    "map_elites_coverage": 0.24,
+    "map_elites_qd_score": 7.1309,
+    "final_genetic_diversity": 0.769271,
+    "final_morphological_diversity": 0.5,
+    "mean_control_reward": 1.011745,
+    "regimes_seen": [
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving"
+    ],
+    "unseen_survival_rate": 1.0,
+    "unseen_mean_drive": 0.081104
+  },
+  "C_random_controller": {
+    "strategy": "random",
+    "epochs": 10,
+    "total_steps": 500,
+    "final_population": 40,
+    "total_births": 859,
+    "max_generation": 30,
+    "map_elites_coverage": 0.2,
+    "map_elites_qd_score": 5.7557,
+    "final_genetic_diversity": 0.288626,
+    "final_morphological_diversity": 0.75,
+    "mean_control_reward": 1.139366,
+    "regimes_seen": [
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving",
+      "thriving"
+    ],
+    "unseen_survival_rate": 1.0,
+    "unseen_mean_drive": 0.070843
+  }
+}
