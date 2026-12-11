@@ -21,8 +21,10 @@ class EnvironmentParameters:
     ground_friction: float = 0.0
     gravity: float = 0.0
     desiccation_hazard: float = 0.0
-    active_event: str = "none"  # "none" | "cambrian_explosion" | "snowball_earth" | "meteor_impact"
+    active_event: str = "none"
     mutation_rate_boost: float = 1.0
+    metabolic_efficiency_scale: float = 1.0
+    environment_volatility: float = 0.0
 
     @classmethod
     def from_env_config(cls, cfg: EnvironmentConfig) -> EnvironmentParameters:
@@ -64,6 +66,8 @@ class EnvironmentParameters:
             "desiccation_hazard": self.desiccation_hazard,
             "active_event": self.active_event,
             "mutation_rate_boost": self.mutation_rate_boost,
+            "metabolic_efficiency_scale": self.metabolic_efficiency_scale,
+            "environment_volatility": self.environment_volatility,
         }
 
     @classmethod
@@ -79,6 +83,8 @@ class EnvironmentParameters:
             desiccation_hazard=float(data.get("desiccation_hazard", 0.0)),  # type: ignore[arg-type]
             active_event=str(data.get("active_event", "none")),
             mutation_rate_boost=float(data.get("mutation_rate_boost", 1.0)),  # type: ignore[arg-type]
+            metabolic_efficiency_scale=float(data.get("metabolic_efficiency_scale", 1.0)),  # type: ignore[arg-type]
+            environment_volatility=float(data.get("environment_volatility", 0.0)),  # type: ignore[arg-type]
         )
 
 
@@ -86,6 +92,10 @@ MACRO_EVENTS: tuple[str, ...] = (
     "cambrian_explosion",
     "snowball_earth",
     "meteor_impact",
+    "oxygen_surge",
+    "climate_oscillation",
+    "tidal_shallows",
+    "terrestrial_bloom",
 )
 
 
@@ -130,6 +140,66 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             active_event="meteor_impact",
             mutation_rate_boost=1.5,
         )
+    if event_name == "oxygen_surge":
+        return EnvironmentParameters(
+            base_temp=0.52,
+            temp_gradient_x=params.temp_gradient_x,
+            max_nutrients=max(16, params.max_nutrients),
+            nutrient_energy=0.60,
+            viscosity=params.viscosity,
+            ground_friction=params.ground_friction,
+            gravity=params.gravity,
+            desiccation_hazard=params.desiccation_hazard,
+            active_event="oxygen_surge",
+            mutation_rate_boost=1.25,
+            metabolic_efficiency_scale=0.80,
+            environment_volatility=0.0,
+        )
+    if event_name == "climate_oscillation":
+        return EnvironmentParameters(
+            base_temp=0.50,
+            temp_gradient_x=0.028,
+            max_nutrients=max(12, params.max_nutrients),
+            nutrient_energy=0.45,
+            viscosity=params.viscosity,
+            ground_friction=params.ground_friction,
+            gravity=params.gravity,
+            desiccation_hazard=params.desiccation_hazard,
+            active_event="climate_oscillation",
+            mutation_rate_boost=1.2,
+            metabolic_efficiency_scale=1.0,
+            environment_volatility=1.0,
+        )
+    if event_name == "tidal_shallows":
+        return EnvironmentParameters(
+            base_temp=0.52,
+            temp_gradient_x=params.temp_gradient_x,
+            max_nutrients=max(14, params.max_nutrients),
+            nutrient_energy=0.45,
+            viscosity=0.50,
+            ground_friction=0.40,
+            gravity=0.35,
+            desiccation_hazard=0.002,
+            active_event="tidal_shallows",
+            mutation_rate_boost=1.2,
+            metabolic_efficiency_scale=1.0,
+            environment_volatility=0.0,
+        )
+    if event_name == "terrestrial_bloom":
+        return EnvironmentParameters(
+            base_temp=0.54,
+            temp_gradient_x=params.temp_gradient_x,
+            max_nutrients=20,
+            nutrient_energy=0.50,
+            viscosity=0.30,
+            ground_friction=0.70,
+            gravity=0.60,
+            desiccation_hazard=0.0035,
+            active_event="terrestrial_bloom",
+            mutation_rate_boost=1.3,
+            metabolic_efficiency_scale=1.0,
+            environment_volatility=0.0,
+        )
     return EnvironmentParameters(
         base_temp=0.5,
         temp_gradient_x=params.temp_gradient_x,
@@ -141,6 +211,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
         desiccation_hazard=params.desiccation_hazard,
         active_event="none",
         mutation_rate_boost=1.0,
+        metabolic_efficiency_scale=1.0,
+        environment_volatility=0.0,
     )
 
 

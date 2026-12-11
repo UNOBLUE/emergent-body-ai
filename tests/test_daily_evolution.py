@@ -192,3 +192,25 @@ def test_metabolic_cost_tradeoff_and_marine_era_preservation() -> None:
     assert reset_params.ground_friction == 0.0
     assert reset_params.gravity == 0.0
     assert reset_params.desiccation_hazard == 0.0
+
+
+def test_extended_macro_events_and_directives() -> None:
+    base = EnvironmentParameters()
+    oxy = apply_macro_event(base, "oxygen_surge")
+    assert oxy.metabolic_efficiency_scale < 1.0
+    assert oxy.nutrient_energy > base.nutrient_energy
+
+    clim = apply_macro_event(base, "climate_oscillation")
+    assert clim.environment_volatility > 0.0
+
+    tidal = apply_macro_event(base, "tidal_shallows")
+    assert 0.2 < tidal.ground_friction < 0.6
+
+    bloom = apply_macro_event(base, "terrestrial_bloom")
+    assert bloom.max_nutrients >= 20
+    assert bloom.ground_friction >= 0.6
+
+    assert parse_directive_text("大酸化を起こして").event == "oxygen_surge"
+    assert parse_directive_text("気候変動サイクルにして").event == "climate_oscillation"
+    assert parse_directive_text("干潟を作ってください").event == "tidal_shallows"
+    assert parse_directive_text("植物上陸イベント").event == "terrestrial_bloom"
