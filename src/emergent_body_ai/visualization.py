@@ -229,6 +229,7 @@ class FrameSnapshot:
     mean_energy: float
     nutrients: list[tuple[float, float]]
     organisms: list[FrameOrganism]
+    predation_events: int = 0
 
 
 def _temp_to_rgb(temp: float) -> tuple[int, int, int]:
@@ -253,7 +254,7 @@ def render_evolution_gif(
     """Render segmented organisms moving and foraging in 2D space as an animated GIF."""
     from PIL import Image, ImageDraw
 
-    img_w, img_h = 480, 520
+    img_w, img_h = 480, 544
     pad_x, pad_top, arena_px = 20, 52, 440
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -291,9 +292,14 @@ def render_evolution_gif(
 
         header = (
             f"Step {frame.step} | Pop {frame.population} | Births {frame.total_births} "
-            f"| Gen {frame.max_generation} | {active_event}"
+            f"| Gen {frame.max_generation} | Pred {frame.predation_events} | {active_event}"
         )
         draw.text((20, 18), header, fill=(30, 41, 59))
+        draw.text(
+            (20, pad_top + arena_px + 12),
+            "Blue/Purple: Forager  |  Red: Predator  |  Green: Nutrient",
+            fill=(71, 85, 105),
+        )
 
         for nx, ny in frame.nutrients:
             px = pad_x + (nx / max(1e-9, width)) * arena_px
