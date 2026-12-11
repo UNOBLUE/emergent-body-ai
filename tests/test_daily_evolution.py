@@ -106,6 +106,13 @@ def test_mail_directive_parser_strips_quotes_and_parses_events() -> None:
     assert updated.active_event == "cambrian_explosion"
     assert updated.max_nutrients == 19  # 22 - 3
 
+    # Natural Japanese phrasing variants
+    d_less = parse_directive_text("餌を減らして様子を見たいです", source="email")
+    assert d_less.nutrients_delta == -3
+    d_more = parse_directive_text("エサを増やして乾燥を強めてください", source="email")
+    assert d_more.nutrients_delta == 4
+    assert d_more.desiccation_delta > 0.0
+
 
 def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
     cp_path = tmp_path / "evolution_checkpoint.json"
