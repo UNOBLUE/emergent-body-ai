@@ -261,9 +261,10 @@ def run_daily_cycle(
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
             positions = [
-                (o.agent_id, o.body.x, o.body.y, o.body.body_width * o.body.num_segments)
+                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.body_width * o.body.num_segments)
                 for o in organisms
             ]
+            seasonal_offset = 0.08 * math.sin(2.0 * math.pi * cp.total_steps / 240.0)
 
             for org in organisms:
                 if not org.state.is_alive(phys_cfg):
@@ -272,7 +273,12 @@ def run_daily_cycle(
                 gy = min(4, max(0, int((org.body.y / env.config.height) * 5)))
                 visited_cells.add((gx, gy))
 
-                neighbors = [(nx, ny, nsize) for nid, nx, ny, nsize in positions if nid != org.agent_id]
+                neighbors = [(nx, ny, nsize) for nid, _, nx, ny, nsize in positions if nid != org.agent_id]
+                kin_nearby = any(
+                    rid == org.root_id and math.hypot(nx - org.body.x, ny - org.body.y) <= 2.0
+                    for nid, rid, nx, ny, _ in positions
+                    if nid != org.agent_id
+                )
                 prev_drive = org.state.homeostatic_drive(phys_cfg)
                 raw = BodySensors.sense_with_social(org.body, env, org.state, org.genome, neighbors, phys_cfg)
                 vec, cm = org.adapter.adapt(raw, org.genome.adaptation_rate)
@@ -291,9 +297,7 @@ def run_daily_cycle(
                 )
                 org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
 
-                morph_mult = org.genome.basal_metabolism_scale * (
-                    1.0 + 0.12 * org.genome.predation_trait + 0.08 * org.genome.desiccation_resistance
-                )
+                morph_mult = org.genome.metabolic_cost_multiplier()
                 step_cfg = PhysiologyConfig(
                     optimal_energy=phys_cfg.optimal_energy,
                     optimal_temp=phys_cfg.optimal_temp,
@@ -307,8 +311,10 @@ def run_daily_cycle(
                     integrity_recovery_rate=phys_cfg.integrity_recovery_rate,
                 )
                 org.state.step_metabolism(movement_cost=movement_cost, config=step_cfg)
-                ambient = env.temperature_at(org.body.x, org.body.y)
+                ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
                 hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
+                if kin_nearby:
+                    hazard *= 0.80
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
 
                 gained = env.forage(org.body.x, org.body.y, reach=1.3)

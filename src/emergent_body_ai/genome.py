@@ -321,6 +321,20 @@ class Genome:
             + self.desiccation_resistance * 0.8
         )
 
+    def metabolic_cost_multiplier(self) -> float:
+        """Compute basal metabolism multiplier reflecting body, brain, and appendage costs."""
+        appendage_costs = {
+            "none": 0.0,
+            "bristle": 0.04,
+            "fin": 0.07,
+            "limb": 0.10,
+        }
+        size_cost = 0.08 * max(0, self.num_segments - 4) + 0.35 * max(0.0, self.body_width - 0.25)
+        brain_cost = 0.03 * max(0, self.num_neurons - 6)
+        app_cost = appendage_costs.get(self.appendage_type, 0.0)
+        trait_cost = 0.12 * self.predation_trait + 0.08 * self.desiccation_resistance
+        return max(0.5, self.basal_metabolism_scale * (1.0 + size_cost + brain_cost + app_cost + trait_cost))
+
     def to_vector(self) -> list[float]:
         """Flatten continuous and structural parameters into a numeric vector."""
         vec = [

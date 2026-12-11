@@ -192,27 +192,35 @@ class EnvironmentController:
 
         if analysis.regime in ("stagnant", "converged"):
             # Do NOT auto-trigger macro-events; adjust continuous parameters only.
-            # Macro-events require explicit human approval via email/directive.
+            # Introduce thermal/nutrient variation while keeping marine era until mature.
             flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
+            can_shallow = state.epoch >= 20 and state.map_elites_coverage >= 0.45
             return EnvironmentParameters(
-                temp_gradient_x=round(_clamp(flipped_grad * 1.2, -0.035, 0.035), 4),
-                max_nutrients=max(11, current.max_nutrients - 2),
+                base_temp=current.base_temp,
+                temp_gradient_x=round(_clamp(flipped_grad * 1.15, -0.035, 0.035), 4),
+                max_nutrients=max(10, current.max_nutrients - 1),
                 nutrient_energy=current.nutrient_energy,
-                viscosity=max(0.30, round(current.viscosity - 0.10, 3)),
-                ground_friction=min(0.75, round(current.ground_friction + 0.15, 3)),
-                gravity=min(0.65, round(current.gravity + 0.12, 3)),
-                desiccation_hazard=min(0.0045, round(current.desiccation_hazard + 0.001, 4)),
+                viscosity=max(0.50, round(current.viscosity - (0.03 if can_shallow else 0.0), 3)),
+                ground_friction=min(0.45, round(current.ground_friction + (0.03 if can_shallow else 0.0), 3)),
+                gravity=min(0.40, round(current.gravity + (0.02 if can_shallow else 0.0), 3)),
+                desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.0002 if can_shallow else 0.0), 5)),
+                active_event=current.active_event,
+                mutation_rate_boost=current.mutation_rate_boost,
             )
 
-        # Thriving: gentle scaffolding toward terrestrial & complex niches
+        # Thriving: preserve marine era early on; only gradually scaffold toward shallow water once mature
+        mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
         return EnvironmentParameters(
-            temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.005, 0.005), -0.03, 0.03), 4),
-            max_nutrients=max(12, current.max_nutrients - 1),
+            base_temp=current.base_temp,
+            temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.004, 0.004), -0.03, 0.03), 4),
+            max_nutrients=current.max_nutrients,
             nutrient_energy=current.nutrient_energy,
-            viscosity=max(0.30, round(current.viscosity - 0.05, 3)),
-            ground_friction=min(0.70, round(current.ground_friction + 0.08, 3)),
-            gravity=min(0.60, round(current.gravity + 0.06, 3)),
-            desiccation_hazard=min(0.004, round(current.desiccation_hazard + 0.0005, 4)),
+            viscosity=max(0.45, round(current.viscosity - (0.015 if mature_marine else 0.0), 3)),
+            ground_friction=min(0.50, round(current.ground_friction + (0.015 if mature_marine else 0.0), 3)),
+            gravity=min(0.45, round(current.gravity + (0.012 if mature_marine else 0.0), 3)),
+            desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.00015 if mature_marine else 0.0), 5)),
+            active_event=current.active_event,
+            mutation_rate_boost=current.mutation_rate_boost,
         )
 
     def validate(

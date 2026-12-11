@@ -146,3 +146,49 @@ def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
     render_history_trend_png(res_day2["history"], trend_path)  # type: ignore[arg-type]
     assert trend_path.exists()
     assert trend_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_metabolic_cost_tradeoff_and_marine_era_preservation() -> None:
+    rng = random.Random(55)
+    small = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=9)
+    small.appendage_type = "none"
+    small.predation_trait = 0.0
+    small.basal_metabolism_scale = 1.0
+
+    large = small.copy()
+    large.num_segments = 6
+    large.num_neurons = 10
+    large.appendage_type = "limb"
+    large.predation_trait = 0.6
+    assert large.metabolic_cost_multiplier() > small.metabolic_cost_multiplier()
+
+    # Early thriving epochs must preserve marine era (no premature terrestrial shift)
+    ctrl = EnvironmentController(strategy="adaptive")
+    ocean_params = EnvironmentParameters()
+    early_state = EvolutionState(
+        epoch=5,
+        population=40,
+        births_in_epoch=30,
+        mean_fitness=0.9,
+        mean_drive=0.1,
+        genetic_diversity=0.5,
+        morphological_diversity=0.5,
+        mean_complexity=1.4,
+        map_elites_coverage=0.3,
+        spatial_coverage=0.9,
+        mean_plasticity=0.01,
+    )
+    analysis = EvolutionStateEstimator.analyze(early_state)
+    next_params = ctrl.propose(ocean_params, early_state, analysis, rng)
+    assert next_params.ground_friction == 0.0
+    assert next_params.gravity == 0.0
+
+    d_ocean = parse_directive_text("海洋時代に戻して観察したい", source="email")
+    assert d_ocean.reset_to_ocean is True
+    reset_params = apply_directive_to_params(
+        EnvironmentParameters(viscosity=0.3, ground_friction=0.7, gravity=0.6, desiccation_hazard=0.004),
+        d_ocean,
+    )
+    assert reset_params.ground_friction == 0.0
+    assert reset_params.gravity == 0.0
+    assert reset_params.desiccation_hazard == 0.0
