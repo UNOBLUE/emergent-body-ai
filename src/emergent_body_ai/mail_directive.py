@@ -28,6 +28,7 @@ class EvolutionDirective:
     base_temp_delta: float = 0.0
     steps_override: int | None = None
     reset_to_ocean: bool = False
+    max_pop_delta: int = 0
 
     def is_empty(self) -> bool:
         return (
@@ -39,6 +40,7 @@ class EvolutionDirective:
             and self.base_temp_delta == 0.0
             and self.steps_override is None
             and not self.reset_to_ocean
+            and self.max_pop_delta == 0
         )
 
 
@@ -120,6 +122,12 @@ def parse_directive_text(
 
     reset_to_ocean = "海洋時代" in body or "海に戻" in body or "reset_ocean" in lower
 
+    max_pop_delta = 0
+    if re.search(r"個体数.{0,4}(?:増|多)", body):
+        max_pop_delta += 10
+    elif re.search(r"個体数.{0,4}(?:減|少)", body):
+        max_pop_delta -= 10
+
     return EvolutionDirective(
         source=source,
         raw_text=body[:500],
@@ -132,6 +140,7 @@ def parse_directive_text(
         base_temp_delta=base_temp_delta,
         steps_override=steps_override,
         reset_to_ocean=reset_to_ocean,
+        max_pop_delta=max_pop_delta,
     )
 
 
@@ -168,6 +177,10 @@ def apply_directive_to_params(
         desiccation_hazard=min(0.008, max(0.0, round(updated.desiccation_hazard + directive.desiccation_delta, 5))),
         active_event=updated.active_event,
         mutation_rate_boost=updated.mutation_rate_boost,
+        metabolic_efficiency_scale=updated.metabolic_efficiency_scale,
+        environment_volatility=updated.environment_volatility,
+        obstacle_count=updated.obstacle_count,
+        max_population=min(70, max(18, updated.max_population + directive.max_pop_delta)),
     )
 
 

@@ -257,3 +257,24 @@ def test_obstacles_collision_sensing_and_auto_adjustment() -> None:
     end_a = EvolutionStateEstimator.analyze(endangered)
     p2 = ctrl.validate(ctrl.propose(p1, endangered, end_a, rng), endangered, end_a)
     assert p2.obstacle_count == 0
+
+
+def test_dynamic_max_population_adjustment() -> None:
+    rng = random.Random(88)
+    base = EnvironmentParameters(max_population=40, max_nutrients=22, nutrient_energy=0.50)
+    assert apply_macro_event(base, "cambrian_explosion").max_population == 65
+    assert apply_macro_event(base, "meteor_impact").max_population == 20
+
+    ctrl = EnvironmentController(strategy="adaptive")
+    thriving = EvolutionState(
+        epoch=10, population=38, births_in_epoch=30, mean_fitness=0.9, mean_drive=0.08,
+        genetic_diversity=0.5, morphological_diversity=0.5, mean_complexity=1.4,
+        map_elites_coverage=0.4, spatial_coverage=0.8, mean_plasticity=0.01,
+    )
+    analysis = EvolutionStateEstimator.analyze(thriving)
+    next_p = ctrl.propose(base, thriving, analysis, rng)
+    assert next_p.max_population > 40
+
+    d_inc = parse_directive_text("個体数を増やして下さい", source="email")
+    assert d_inc.max_pop_delta == 10
+    assert apply_directive_to_params(EnvironmentParameters(max_population=40), d_inc).max_population == 50

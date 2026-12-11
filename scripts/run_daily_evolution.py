@@ -406,7 +406,7 @@ def run_daily_cycle(
             next_orgs = [o for o in next_orgs if o.state.is_alive(phys_cfg)]
             organisms = select_survivors(
                 next_orgs,
-                max_population=40,
+                max_population=cp.env_params.max_population,
                 fitness_fn=lambda o: o.state.fitness_score(phys_cfg),
                 rng=rng,
             )
@@ -698,7 +698,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 4. 次回に向けた環境パラメータ\n"
-        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`\n"
+        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`, `max_population={ep.get('max_population', 40)}`\n"
         f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
         f"---\n\n"
         f"### メール返信による指示方法\n"

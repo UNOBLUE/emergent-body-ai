@@ -26,6 +26,7 @@ class EnvironmentParameters:
     metabolic_efficiency_scale: float = 1.0
     environment_volatility: float = 0.0
     obstacle_count: int = 0
+    max_population: int = 40
 
     @classmethod
     def from_env_config(cls, cfg: EnvironmentConfig) -> EnvironmentParameters:
@@ -72,6 +73,7 @@ class EnvironmentParameters:
             "metabolic_efficiency_scale": self.metabolic_efficiency_scale,
             "environment_volatility": self.environment_volatility,
             "obstacle_count": self.obstacle_count,
+            "max_population": self.max_population,
         }
 
     @classmethod
@@ -90,6 +92,7 @@ class EnvironmentParameters:
             metabolic_efficiency_scale=float(data.get("metabolic_efficiency_scale", 1.0)),  # type: ignore[arg-type]
             environment_volatility=float(data.get("environment_volatility", 0.0)),  # type: ignore[arg-type]
             obstacle_count=int(data.get("obstacle_count", 0)),  # type: ignore[arg-type]
+            max_population=int(data.get("max_population", 40)),  # type: ignore[arg-type]
         )
 
 
@@ -118,6 +121,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             desiccation_hazard=min(0.002, params.desiccation_hazard),
             active_event="cambrian_explosion",
             mutation_rate_boost=1.6,
+            obstacle_count=params.obstacle_count,
+            max_population=65,
         )
     if event_name == "snowball_earth":
         return EnvironmentParameters(
@@ -131,6 +136,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             desiccation_hazard=params.desiccation_hazard,
             active_event="snowball_earth",
             mutation_rate_boost=1.25,
+            obstacle_count=params.obstacle_count,
+            max_population=28,
         )
     if event_name == "meteor_impact":
         return EnvironmentParameters(
@@ -144,6 +151,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             desiccation_hazard=min(0.005, params.desiccation_hazard + 0.002),
             active_event="meteor_impact",
             mutation_rate_boost=1.5,
+            obstacle_count=max(2, params.obstacle_count),
+            max_population=20,
         )
     if event_name == "oxygen_surge":
         return EnvironmentParameters(
@@ -159,6 +168,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             mutation_rate_boost=1.25,
             metabolic_efficiency_scale=0.80,
             environment_volatility=0.0,
+            obstacle_count=params.obstacle_count,
+            max_population=55,
         )
     if event_name == "climate_oscillation":
         return EnvironmentParameters(
@@ -174,6 +185,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             mutation_rate_boost=1.2,
             metabolic_efficiency_scale=1.0,
             environment_volatility=1.0,
+            obstacle_count=params.obstacle_count,
+            max_population=42,
         )
     if event_name == "tidal_shallows":
         return EnvironmentParameters(
@@ -189,6 +202,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             mutation_rate_boost=1.2,
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
+            obstacle_count=max(3, params.obstacle_count),
+            max_population=45,
         )
     if event_name == "terrestrial_bloom":
         return EnvironmentParameters(
@@ -204,6 +219,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
             mutation_rate_boost=1.3,
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
+            obstacle_count=max(4, params.obstacle_count),
+            max_population=55,
         )
     return EnvironmentParameters(
         base_temp=0.5,
@@ -218,6 +235,8 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
         mutation_rate_boost=1.0,
         metabolic_efficiency_scale=1.0,
         environment_volatility=0.0,
+        obstacle_count=params.obstacle_count,
+        max_population=40,
     )
 
 
@@ -253,11 +272,12 @@ class EnvironmentController:
                 gravity=round(rng.uniform(0.0, 0.7), 3),
                 desiccation_hazard=round(rng.uniform(0.0, 0.006), 4),
                 obstacle_count=rng.randint(0, 8),
+                max_population=rng.randint(25, 65),
             )
 
         # Adaptive rule-based scaffolding controller
         if analysis.regime == "endangered":
-            # Ease selection pressure and remove obstacles to prevent extinction
+            # Ease selection pressure and expand carrying capacity to prevent extinction
             return EnvironmentParameters(
                 base_temp=current.base_temp,
                 temp_gradient_x=round(current.temp_gradient_x * 0.7, 4),
@@ -268,10 +288,11 @@ class EnvironmentController:
                 gravity=max(0.0, round(current.gravity - 0.15, 3)),
                 desiccation_hazard=max(0.0, round(current.desiccation_hazard * 0.5, 4)),
                 obstacle_count=max(0, current.obstacle_count - 3),
+                max_population=min(60, current.max_population + 5),
             )
 
         if analysis.regime in ("stagnant", "converged"):
-            # Do NOT auto-trigger macro-events; adjust continuous parameters and obstacles.
+            # Adjust continuous parameters, obstacles, and slightly expand capacity for variants
             flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
             can_shallow = state.epoch >= 20 and state.map_elites_coverage >= 0.45
             next_obs = 4 if current.obstacle_count == 0 else min(8, current.obstacle_count + 2)
@@ -289,15 +310,23 @@ class EnvironmentController:
                 metabolic_efficiency_scale=current.metabolic_efficiency_scale,
                 environment_volatility=current.environment_volatility,
                 obstacle_count=next_obs,
+                max_population=min(65, current.max_population + 4),
             )
 
-        # Thriving: introduce or adjust obstacles when population is well-adapted
+        # Thriving: adjust carrying capacity dynamically toward nutrient-supported level
         mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
         next_obs = current.obstacle_count
         if state.spatial_coverage >= 0.75 and current.obstacle_count < 6:
             next_obs = min(6, current.obstacle_count + 2)
         elif state.mean_drive > 0.18 and current.obstacle_count > 0:
             next_obs = max(0, current.obstacle_count - 1)
+        target_cap = int(_clamp(18 + current.max_nutrients * current.nutrient_energy * 3.0, 22, 65))
+        if current.max_population < target_cap:
+            next_cap = min(target_cap, current.max_population + 3)
+        elif current.max_population > target_cap:
+            next_cap = max(target_cap, current.max_population - 3)
+        else:
+            next_cap = current.max_population
         return EnvironmentParameters(
             base_temp=current.base_temp,
             temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.004, 0.004), -0.03, 0.03), 4),
@@ -312,6 +341,7 @@ class EnvironmentController:
             metabolic_efficiency_scale=current.metabolic_efficiency_scale,
             environment_volatility=current.environment_volatility,
             obstacle_count=next_obs,
+            max_population=next_cap,
         )
 
     def validate(
@@ -335,6 +365,7 @@ class EnvironmentController:
                 active_event="none",
                 mutation_rate_boost=1.0,
                 obstacle_count=0,
+                max_population=max(40, proposed.max_population),
             )
         return proposed
 
