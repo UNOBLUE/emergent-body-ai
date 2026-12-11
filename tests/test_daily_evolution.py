@@ -13,6 +13,7 @@ from emergent_body_ai.controller import (
     EnvironmentController,
     EnvironmentParameters,
     apply_macro_event,
+    recommend_macro_event,
 )
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.mail_directive import apply_directive_to_params, parse_directive_text
@@ -64,6 +65,29 @@ def test_macro_events_and_safety_guard() -> None:
     validated = ctrl.validate(meteor, endangered, analysis)
     assert validated.active_event == "none"
     assert validated.max_nutrients >= 16
+
+    # Stagnation must NOT auto-trigger macro-events; only recommend for approval
+    stagnant_state = EvolutionState(
+        epoch=5,
+        population=35,
+        births_in_epoch=30,
+        mean_fitness=0.8,
+        mean_drive=0.1,
+        genetic_diversity=0.15,
+        morphological_diversity=0.15,
+        mean_complexity=1.2,
+        map_elites_coverage=0.1,
+        spatial_coverage=0.8,
+        mean_plasticity=0.01,
+    )
+    stag_analysis = EvolutionStateEstimator.analyze(stagnant_state, stagnant_state)
+    proposed = ctrl.propose(base, stagnant_state, stag_analysis, random.Random(3), stagnation_streak=4)
+    assert proposed.active_event == "none"
+    assert recommend_macro_event(4, base, random.Random(3)) in (
+        "cambrian_explosion",
+        "snowball_earth",
+        "meteor_impact",
+    )
 
 
 def test_mail_directive_parser_strips_quotes_and_parses_events() -> None:

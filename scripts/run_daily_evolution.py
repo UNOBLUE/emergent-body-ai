@@ -27,6 +27,7 @@ from emergent_body_ai.controller import (
     EnvironmentController,
     EnvironmentParameters,
     compute_control_reward,
+    recommend_macro_event,
 )
 from emergent_body_ai.diversity import MAPElitesArchive, resolve_predation
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
@@ -526,6 +527,8 @@ def run_daily_cycle(
         "applied_directive": applied_directive_summary,
     }
     prev_summary = cp.history[-1] if cp.history else None
+    recommended_event = recommend_macro_event(cp.stagnation_streak, cp.env_params, rng)
+    summary["recommended_event"] = recommended_event
     cp.history.append(summary)
     save_checkpoint(checkpoint_path, cp)
 
@@ -541,6 +544,7 @@ def run_daily_cycle(
     return {
         "summary": summary,
         "prev_summary": prev_summary,
+        "recommended_event": recommended_event,
         "history": list(cp.history),
         "env_params": cp.env_params.to_dict(),
         "svg": svg,
@@ -566,8 +570,25 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
     s: dict[str, object] = result["summary"]  # type: ignore[assignment]
     prev: dict[str, object] | None = result.get("prev_summary")  # type: ignore[assignment]
     ep: dict[str, object] = result["env_params"]  # type: ignore[assignment]
+    rec_event: str | None = result.get("recommended_event")  # type: ignore[assignment]
+
+    event_labels = {
+        "cambrian_explosion": "カンブリア爆発 (`cambrian_explosion`)",
+        "snowball_earth": "スノーボールアース (`snowball_earth`)",
+        "meteor_impact": "隕石衝突 (`meteor_impact`)",
+    }
+    approval_block = ""
+    if rec_event is not None:
+        label = event_labels.get(rec_event, rec_event)
+        approval_block = (
+            f"\n> **【許可依頼】進化の停滞が {s['stagnation_streak']} エポック連続しています。**\n"
+            f"> 生物史イベント **{label}** の発動を提案します（自動発動は行いません）。\n"
+            f"> 許可する場合は、このメールにイベント名（例: `カンブリア爆発` / `スノーボールアース` / `隕石衝突`）を返信してください。\n\n"
+        )
+
     return (
         f"# 生物進化 日次観察レポート (Day {s['day']} / {date_str})\n\n"
+        f"{approval_block}"
         f"## 1. 前回比ハイライト（変化の有無）\n"
         f"| 指標 | 今回値 (前回比 Δ) |\n"
         f"| :--- | :--- |\n"
@@ -665,7 +686,8 @@ def main() -> int:
         from notify_gmail import send_email
 
         day_num = result["summary"]["day"]  # type: ignore[index]
-        subject = f"[emergent-body-ai] Day {day_num} 進化観察レポート ({today})"
+        rec_tag = "【要許可: 生物史イベント提案】" if result.get("recommended_event") else ""
+        subject = f"[emergent-body-ai] {rec_tag}Day {day_num} 進化観察レポート ({today})"
         send_email(
             subject,
             report_md,

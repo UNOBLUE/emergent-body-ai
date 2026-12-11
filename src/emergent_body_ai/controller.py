@@ -191,10 +191,8 @@ class EnvironmentController:
             )
 
         if analysis.regime in ("stagnant", "converged"):
-            if stagnation_streak >= 3:
-                chosen_event = rng.choice(MACRO_EVENTS)
-                return apply_macro_event(current, chosen_event)
-            # Introduce novel selection pressure to break convergence
+            # Do NOT auto-trigger macro-events; adjust continuous parameters only.
+            # Macro-events require explicit human approval via email/directive.
             flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
             return EnvironmentParameters(
                 temp_gradient_x=round(_clamp(flipped_grad * 1.2, -0.035, 0.035), 4),
@@ -239,6 +237,17 @@ class EnvironmentController:
                 mutation_rate_boost=1.0,
             )
         return proposed
+
+
+def recommend_macro_event(
+    stagnation_streak: int,
+    env_params: EnvironmentParameters,
+    rng: random.Random,
+) -> str | None:
+    """Recommend a macro-evolutionary event for user approval when stagnation persists."""
+    if stagnation_streak < 3 or env_params.active_event != "none":
+        return None
+    return rng.choice(MACRO_EVENTS)
 
 
 def compute_control_reward(
