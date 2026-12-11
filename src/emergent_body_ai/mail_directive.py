@@ -73,6 +73,14 @@ def parse_directive_text(
         event = "snowball_earth"
     elif "隕石" in body or "meteor" in lower:
         event = "meteor_impact"
+    elif "大酸化" in body or "酸素" in body or "oxygen" in lower:
+        event = "oxygen_surge"
+    elif "気候変動" in body or "氷期" in body or "climate" in lower:
+        event = "climate_oscillation"
+    elif "干潟" in body or "潮汐" in body or "浅瀬" in body or "tidal" in lower:
+        event = "tidal_shallows"
+    elif "植物上陸" in body or "陸上繁栄" in body or "bloom" in lower:
+        event = "terrestrial_bloom"
     elif "イベント解除" in body or "通常" in body or "event=none" in lower:
         event = "none"
 

@@ -257,6 +257,12 @@ def run_daily_cycle(
         visited_cells: set[tuple[int, int]] = set()
 
         for _ in range(epoch_steps):
+            if cp.env_params.environment_volatility > 0.0 and local_step > 0 and local_step % 25 == 0:
+                env.shift_environment(
+                    rng,
+                    new_temp_gradient_x=-env.config.temp_gradient_x,
+                    relocate_fraction=0.5,
+                )
             env.spawn_nutrients(rng)
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
@@ -297,7 +303,7 @@ def run_daily_cycle(
                 )
                 org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
 
-                morph_mult = org.genome.metabolic_cost_multiplier()
+                morph_mult = org.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale
                 step_cfg = PhysiologyConfig(
                     optimal_energy=phys_cfg.optimal_energy,
                     optimal_temp=phys_cfg.optimal_temp,
@@ -646,6 +652,10 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         "cambrian_explosion": "カンブリア爆発 (`cambrian_explosion`)",
         "snowball_earth": "スノーボールアース (`snowball_earth`)",
         "meteor_impact": "隕石衝突 (`meteor_impact`)",
+        "oxygen_surge": "大酸化イベント (`oxygen_surge`)",
+        "climate_oscillation": "気候変動サイクル (`climate_oscillation`)",
+        "tidal_shallows": "潮汐・干潟の形成 (`tidal_shallows`)",
+        "terrestrial_bloom": "植物の上陸・陸上繁栄 (`terrestrial_bloom`)",
     }
     approval_block = ""
     if rec_event is not None:
@@ -686,8 +696,8 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"---\n\n"
         f"### メール返信による指示方法\n"
         f"このメールにそのまま返信すると、次回の自動実行で指示が反映されます：\n"
-        f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `イベント解除`\n"
-        f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖`\n"
+        f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `大酸化` / `気候変動` / `干潟` / `植物上陸` / `イベント解除`\n"
+        f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖` / `海洋時代`\n"
         f"- 制御モード: `適応` / `固定` / `ランダム`\n"
     )
 
