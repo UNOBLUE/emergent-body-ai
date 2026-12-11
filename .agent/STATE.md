@@ -1,14 +1,14 @@
 # プロジェクト実行状態 (STATE.md)
 
 - **プロジェクトID**: `emergent-body-ai`
-- **現在のフェーズ**: `Phase 0` (`implement`)
+- **現在のフェーズ**: `Phase 0` (`replan`)
 - **ステータス**: `active`
-- **最終実行日時 (JST)**: `2026-12-08 18:50`
+- **最終実行日時 (JST)**: `2026-12-11 21:15`
 - **連続エラー回数**: `0` （3回で自動停止）
 
 ## 直近サイクルのサマリー
-- **実施内容**: 自律進化パイプラインのセキュリティ強化（`generate`/`verify`/`publish` ジョブ分離、シークレット隔離、AST静的検査、Gemini API使用量計測）および Phase 0 生物・実験基盤（`physiology.py` の採餌・環境効果・子個体生成、`environment.py`、`experiments/run_phase0.py`）を実装。
-- **変更した主要ファイル**: `.github/workflows/auto_evolve.yml`, `scripts/auto_evolve.py`, `src/emergent_body_ai/physiology.py`, `src/emergent_body_ai/environment.py`, `experiments/run_phase0.py`, `README.md`, `.agent/PLAN.md`
-- **実行・評価結果**: `pytest` 14件全パス、`run_phase0.py` 400ステップで繁殖（`total_births: 291`, `max_generation: 21`）を確認。
-- **次のサイクルの予定（再計画）**: 軌跡可視化（SVG/PNG）および Phase 1（線虫型体節・対抗筋・感覚器・CTRNN）の実装へ移行。
+- **実施内容**: Phase 0 実験基盤（`run_phase0.py`、14件のテスト）の動作確認と構造課題（個体数上限による処理順バイアス、固定ルール移動、遺伝情報欠如、温度行動欠如）の整理を踏まえ、`.agent/PLAN.md` と `README.md` を全面再計画。最終目標を「認知機能（学習・記憶・予測・好奇心・目標形成）と自律的AIの創発、および環境制御による進化誘導（3階層ループ）」へ拡張し、Phase 0〜5 のロードマップと対照/アブレーション評価基準を策定した。
+- **変更した主要ファイル**: `.agent/PLAN.md`, `.agent/STATE.md`, `README.md`
+- **実行・評価結果**: 計画ドキュメントの改訂完了（Phase 0 ベースラインは `total_births: 291`, `max_generation: 21`, `pytest` 14件パスを確認済み）。
+- **次のサイクルの予定（再計画）**: シミュレーション可視化（個体位置・栄養源・温度・エネルギー・世代の時系列ログ・SVG/PNG出力）と Phase 0 構造課題の解消（選択バイアス修正・感覚入力インターフェース整理）を実施し、Phase 1（ゲノム・線虫型身体・CTRNN）へ移行する。
 - **課題・ブロッカー**: なし
