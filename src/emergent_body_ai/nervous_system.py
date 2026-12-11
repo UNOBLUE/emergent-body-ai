@@ -1,4 +1,4 @@
-"""Continuous-Time Recurrent Neural Network (CTRNN) controller."""
+"""Continuous-Time Recurrent Neural Network (CTRNN) with evolvable synaptic plasticity."""
 
 from __future__ import annotations
 
@@ -16,17 +16,26 @@ def _sigmoid(x: float) -> float:
 
 @dataclass
 class CTRNN:
-    """Continuous-time recurrent neural network driven by genome parameters.
+    """Continuous-time recurrent neural network with lifetime synaptic plasticity.
 
-    Dynamics: tau_i * dx_i/dt = -x_i + sum_j w_ij * sigma(x_j + bias_j) + I_i
+    Dynamics: tau_i * dx_i/dt = -x_i + sum_j w_ij(t) * sigma(x_j + bias_j) + I_i
+    Note: genome.weights remain immutable across an organism's lifetime so that
+    lifetime learning and evolutionary inheritance stay cleanly separated.
     """
 
     genome: Genome
     states: list[float] = field(default_factory=list)
+    plastic_weights: list[list[float]] = field(default_factory=list)
+    eligibility_traces: list[list[float]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if len(self.states) != self.genome.num_neurons:
-            self.states = [0.0] * self.genome.num_neurons
+        n = self.genome.num_neurons
+        if len(self.states) != n:
+            self.states = [0.0] * n
+        if len(self.plastic_weights) != n:
+            self.plastic_weights = [list(row) for row in self.genome.weights]
+        if len(self.eligibility_traces) != n:
+            self.eligibility_traces = [[0.0] * n for _ in range(n)]
 
     def step(self, inputs: Sequence[float], dt: float = 0.1) -> list[float]:
         """Integrate neural dynamics for one tick and return firing rates."""
@@ -39,7 +48,7 @@ class CTRNN:
         next_states: list[float] = [0.0] * n
         for i in range(n):
             rec_sum = 0.0
-            w_row = self.genome.weights[i]
+            w_row = self.plastic_weights[i]
             for j in range(n):
                 rec_sum += w_row[j] * activations[j]
 
@@ -57,6 +66,57 @@ class CTRNN:
             _sigmoid(self.states[i] + self.genome.biases[i])
             for i in range(n)
         ]
+
+    def apply_plasticity(self, modulator: float = 0.0, dt: float = 0.1) -> float:
+        """Update lifetime synaptic weights using modulated Hebbian-Oja plasticity.
+
+        Returns the mean absolute weight shift from the inherited genome weights.
+        """
+        if not self.genome.plasticity_enabled or self.genome.learning_rate <= 0.0:
+            return 0.0
+
+        n = self.genome.num_neurons
+        activations = [
+            _sigmoid(self.states[i] + self.genome.biases[i])
+            for i in range(n)
+        ]
+        lam = min(0.99, max(0.5, self.genome.memory_decay))
+        mod_factor = max(0.0, 1.0 + self.genome.homeostatic_mod_gain * modulator)
+        eta = self.genome.learning_rate
+        hebb = self.genome.hebbian_coeff
+        oja = self.genome.oja_decay
+
+        for i in range(n):
+            post = activations[i] - 0.5
+            for j in range(n):
+                pre = activations[j] - 0.5
+                trace = lam * self.eligibility_traces[i][j] + (1.0 - lam) * (post * pre)
+                self.eligibility_traces[i][j] = trace
+
+                learned_delta = self.plastic_weights[i][j] - self.genome.weights[i][j]
+                dw = dt * eta * mod_factor * (hebb * trace - oja * (post * post) * learned_delta)
+                updated = self.plastic_weights[i][j] + dw
+                self.plastic_weights[i][j] = min(5.0, max(-5.0, updated))
+
+        return self.plasticity_magnitude()
+
+    def plasticity_magnitude(self) -> float:
+        """Return mean absolute weight deviation from inherited genome weights."""
+        n = self.genome.num_neurons
+        if n == 0:
+            return 0.0
+        total = 0.0
+        for i in range(n):
+            for j in range(n):
+                total += abs(self.plastic_weights[i][j] - self.genome.weights[i][j])
+        return total / (n * n)
+
+    def reset_memory(self) -> None:
+        """Reset lifetime learned weights, eligibility traces, and neural states."""
+        n = self.genome.num_neurons
+        self.states = [0.0] * n
+        self.plastic_weights = [list(row) for row in self.genome.weights]
+        self.eligibility_traces = [[0.0] * n for _ in range(n)]
 
     def motor_outputs(self, num_segments: int) -> tuple[list[float], list[float]]:
         """Decode neural activations into antagonistic (left, right) muscle signals."""
