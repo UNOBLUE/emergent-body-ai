@@ -1,0 +1,65 @@
+name: Daily Biological Evolution Observation
+
+on:
+  schedule:
+    # Run once daily at 08:00 JST (23:00 UTC)
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+    inputs:
+      directive:
+        description: 'Optional directive (e.g. カンブリア爆発, スノーボールアース, 隕石衝突, 栄養減)'
+        required: false
+        default: ''
+      epochs:
+        description: 'Epochs per run (slow observation default: 3)'
+        required: false
+        default: '3'
+      epoch_steps:
+        description: 'Steps per epoch (default: 60)'
+        required: false
+        default: '60'
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Tokyo
+
+jobs:
+  evolve_and_observe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run daily biological evolution cycle
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_TO: ${{ secrets.GMAIL_TO }}
+        run: |
+          python3 scripts/run_daily_evolution.py \
+            --epochs "${{ github.event.inputs.epochs || '3' }}" \
+            --epoch-steps "${{ github.event.inputs.epoch_steps || '60' }}" \
+            --directive "${{ github.event.inputs.directive || '' }}"
+
+      - name: Commit and push updated checkpoint and daily report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/evolution_checkpoint.json reports/daily/ experiments/daily_trajectory.svg
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(evolution): daily observation update ($(date +%Y-%m-%d))"
+            git push
+          fi

@@ -1,0 +1,100 @@
+"""Tests for checkpoint persistence, gradual neural evolution, macro-events, and email directives."""
+
+import random
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from emergent_body_ai.checkpoint import EvolutionCheckpoint, load_checkpoint, save_checkpoint
+from emergent_body_ai.controller import (
+    EnvironmentController,
+    EnvironmentParameters,
+    apply_macro_event,
+)
+from emergent_body_ai.genome import Genome
+from emergent_body_ai.mail_directive import apply_directive_to_params, parse_directive_text
+from emergent_body_ai.nervous_system import CTRNN
+from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+from run_daily_evolution import run_daily_cycle
+
+
+def test_gradual_neural_structure_mutation() -> None:
+    rng = random.Random(101)
+    base = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=9, plasticity_enabled=True)
+    for _ in range(30):
+        child = base.mutate(rng, mutation_rate=0.9, mutate_neural_structure=True, min_neurons=4, max_neurons=10)
+        assert abs(child.num_neurons - base.num_neurons) <= 1
+        brain = CTRNN(genome=child)
+        rates = brain.step([0.1] * 9, dt=0.1)
+        assert len(rates) == child.num_neurons
+
+
+def test_macro_events_and_safety_guard() -> None:
+    base = EnvironmentParameters()
+    cambrian = apply_macro_event(base, "cambrian_explosion")
+    assert cambrian.active_event == "cambrian_explosion"
+    assert cambrian.max_nutrients > base.max_nutrients
+    assert cambrian.mutation_rate_boost > 1.0
+
+    snowball = apply_macro_event(base, "snowball_earth")
+    assert snowball.base_temp < base.base_temp
+
+    meteor = apply_macro_event(base, "meteor_impact")
+    assert meteor.max_nutrients < base.max_nutrients
+
+    endangered = EvolutionState(
+        epoch=5,
+        population=6,
+        births_in_epoch=1,
+        mean_fitness=0.2,
+        mean_drive=0.4,
+        genetic_diversity=0.2,
+        morphological_diversity=0.2,
+        mean_complexity=1.0,
+        map_elites_coverage=0.1,
+        spatial_coverage=0.5,
+        mean_plasticity=0.0,
+    )
+    analysis = EvolutionStateEstimator.analyze(endangered)
+    ctrl = EnvironmentController(strategy="adaptive")
+    validated = ctrl.validate(meteor, endangered, analysis)
+    assert validated.active_event == "none"
+    assert validated.max_nutrients >= 16
+
+
+def test_mail_directive_parser_strips_quotes_and_parses_events() -> None:
+    reply_email = (
+        "次はカンブリア爆発を起こして、栄養減でお願いします。\n"
+        "\n"
+        "On 2026-12-11, emergent-body-ai wrote:\n"
+        "> 生物史イベント: スノーボールアース / 隕石衝突\n"
+    )
+    directive = parse_directive_text(reply_email, source="email", message_id="<msg-1@example.com>")
+    assert directive.event == "cambrian_explosion"
+    assert directive.nutrients_delta == -3
+    assert directive.message_id == "<msg-1@example.com>"
+
+    updated = apply_directive_to_params(EnvironmentParameters(), directive)
+    assert updated.active_event == "cambrian_explosion"
+    assert updated.max_nutrients == 19  # 22 - 3
+
+
+def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
+    cp_path = tmp_path / "evolution_checkpoint.json"
+    res_day1 = run_daily_cycle(cp_path, epochs=2, epoch_steps=30, seed_base=42)
+    assert res_day1["summary"]["day"] == 1
+    assert res_day1["summary"]["total_epochs"] == 2
+    assert cp_path.exists()
+
+    loaded = load_checkpoint(cp_path)
+    assert isinstance(loaded, EvolutionCheckpoint)
+    assert len(loaded.organisms) > 0
+
+    directive = parse_directive_text("スノーボールアース", source="manual")
+    res_day2 = run_daily_cycle(cp_path, epochs=2, epoch_steps=30, directive=directive, seed_base=42)
+    assert res_day2["summary"]["day"] == 2
+    assert res_day2["summary"]["total_epochs"] == 4
+    assert res_day2["summary"]["total_steps"] == 120
