@@ -44,7 +44,11 @@ from emergent_body_ai.sensors import BodySensors, SensoryAdapter
 from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
 from emergent_body_ai.visualization import (
     AgentTracePoint,
+    FrameOrganism,
+    FrameSnapshot,
     StepSnapshot,
+    render_evolution_gif,
+    render_history_trend_png,
     render_simulation_svg,
 )
 
@@ -233,6 +237,7 @@ def run_daily_cycle(
 
     snapshots: list[StepSnapshot] = []
     traces: list[AgentTracePoint] = []
+    frames: list[FrameSnapshot] = []
     regimes_seen: list[str] = []
     last_analysis = None
     last_reward = 0.0
@@ -414,6 +419,27 @@ def run_daily_cycle(
                     nutrient_count=len(env.nutrients),
                 )
             )
+            if local_step % 2 == 0:
+                frames.append(
+                    FrameSnapshot(
+                        step=local_step,
+                        population=len(organisms),
+                        total_births=cp.total_births,
+                        max_generation=cp.max_generation,
+                        mean_energy=round(mean_energy, 4),
+                        nutrients=[(round(n.x, 3), round(n.y, 3)) for n in env.nutrients],
+                        organisms=[
+                            FrameOrganism(
+                                segments=[(round(sx, 3), round(sy, 3)) for sx, sy in o.body.segment_positions()],
+                                generation=o.state.generation,
+                                appendage_type=o.genome.appendage_type,
+                                predation_trait=o.genome.predation_trait,
+                                energy=o.state.energy,
+                            )
+                            for o in organisms
+                        ],
+                    )
+                )
             if local_step % 10 == 0:
                 for o in organisms:
                     traces.append(
@@ -499,6 +525,7 @@ def run_daily_cycle(
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
     }
+    prev_summary = cp.history[-1] if cp.history else None
     cp.history.append(summary)
     save_checkpoint(checkpoint_path, cp)
 
@@ -513,28 +540,50 @@ def run_daily_cycle(
     )
     return {
         "summary": summary,
+        "prev_summary": prev_summary,
+        "history": list(cp.history),
         "env_params": cp.env_params.to_dict(),
         "svg": svg,
+        "frames": frames,
+        "env_config": env.config,
         "analysis": analysis,
     }
 
 
+def _delta_str(curr: dict[str, object], prev: dict[str, object] | None, key: str, digits: int = 3) -> str:
+    val = float(curr.get(key, 0.0))  # type: ignore[arg-type]
+    if prev is None or key not in prev:
+        return f"`{val}` (初回)"
+    pval = float(prev[key])  # type: ignore[arg-type]
+    diff = round(val - pval, digits)
+    if abs(diff) < 10 ** (-digits):
+        return f"`{val}` (変化なし)"
+    sign = "+" if diff > 0 else ""
+    return f"`{val}` ({sign}{diff})"
+
+
 def _format_daily_report(result: dict[str, object], date_str: str) -> str:
     s: dict[str, object] = result["summary"]  # type: ignore[assignment]
+    prev: dict[str, object] | None = result.get("prev_summary")  # type: ignore[assignment]
     ep: dict[str, object] = result["env_params"]  # type: ignore[assignment]
     return (
         f"# 生物進化 日次観察レポート (Day {s['day']} / {date_str})\n\n"
-        f"## 1. 進化サマリー\n"
+        f"## 1. 前回比ハイライト（変化の有無）\n"
+        f"| 指標 | 今回値 (前回比 Δ) |\n"
+        f"| :--- | :--- |\n"
+        f"| **平均ニューロン数** | {_delta_str(s, prev, 'mean_neurons', 2)} |\n"
+        f"| **平均体節数** | {_delta_str(s, prev, 'mean_segments', 2)} |\n"
+        f"| **MAP-Elites カバレッジ** | {_delta_str(s, prev, 'map_elites_coverage', 4)} |\n"
+        f"| **遺伝的多様性** | {_delta_str(s, prev, 'genetic_diversity', 4)} |\n"
+        f"| **未知環境 生存率** | {_delta_str(s, prev, 'unseen_survival_rate', 3)} |\n"
+        f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n\n"
+        f"## 2. 進化サマリー\n"
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
         f"- **生存個体数 / 累計出生数 / 最大世代**: `{s['population']}` / `{s['total_births']}` / `{s['max_generation']}`\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}`\n"
-        f"- **反映された指示**: {s['applied_directive']}\n\n"
-        f"## 2. 身体・神経・多様性の変化\n"
-        f"- **平均ニューロン数 / 平均体節数**: `{s['mean_neurons']}` / `{s['mean_segments']}`\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
-        f"- **MAP-Elites カバレッジ / 遺伝的多様性**: `{s['map_elites_coverage']}` / `{s['genetic_diversity']}`\n"
-        f"- **未知環境適応テスト**: 生存率 `{s['unseen_survival_rate']}`, 平均偏差 `{s['unseen_mean_drive']}`\n\n"
+        f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 3. 次回に向けた環境パラメータ\n"
         f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`\n"
         f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
@@ -592,6 +641,24 @@ def main() -> int:
     svg_path.parent.mkdir(parents=True, exist_ok=True)
     svg_path.write_text(str(result["svg"]), encoding="utf-8")
 
+    env_cfg: EnvironmentConfig = result["env_config"]  # type: ignore[assignment]
+    gif_path = ROOT_DIR / "experiments" / "daily_evolution.gif"
+    render_evolution_gif(
+        frames=result["frames"],  # type: ignore[arg-type]
+        out_path=gif_path,
+        width=env_cfg.width,
+        height=env_cfg.height,
+        base_temp=env_cfg.base_temp,
+        temp_gradient_x=env_cfg.temp_gradient_x,
+        active_event=str(result["summary"]["active_event"]),  # type: ignore[index]
+    )
+
+    trend_path = ROOT_DIR / "experiments" / "daily_trend.png"
+    render_history_trend_png(
+        history=result["history"],  # type: ignore[arg-type]
+        out_path=trend_path,
+    )
+
     print(report_md)
 
     if not args.no_email and sender and password and recipient:
@@ -599,8 +666,18 @@ def main() -> int:
 
         day_num = result["summary"]["day"]  # type: ignore[index]
         subject = f"[emergent-body-ai] Day {day_num} 進化観察レポート ({today})"
-        send_email(subject, report_md, sender, password, recipient)
-        print(f"Sent daily evolution email to {recipient}.")
+        send_email(
+            subject,
+            report_md,
+            sender,
+            password,
+            recipient,
+            inline_images={
+                "evolution_gif": gif_path,
+                "trend_png": trend_path,
+            },
+        )
+        print(f"Sent daily evolution email with GIF & trend PNG to {recipient}.")
 
     return 0
 

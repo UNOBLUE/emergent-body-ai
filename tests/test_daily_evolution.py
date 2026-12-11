@@ -18,6 +18,7 @@ from emergent_body_ai.genome import Genome
 from emergent_body_ai.mail_directive import apply_directive_to_params, parse_directive_text
 from emergent_body_ai.nervous_system import CTRNN
 from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+from emergent_body_ai.visualization import render_evolution_gif, render_history_trend_png
 from run_daily_evolution import run_daily_cycle
 
 
@@ -98,3 +99,14 @@ def test_checkpoint_save_and_resume_across_days(tmp_path: Path) -> None:
     assert res_day2["summary"]["day"] == 2
     assert res_day2["summary"]["total_epochs"] == 4
     assert res_day2["summary"]["total_steps"] == 120
+    assert res_day2["prev_summary"] is not None
+
+    gif_path = tmp_path / "evolution.gif"
+    render_evolution_gif(res_day2["frames"], gif_path)  # type: ignore[arg-type]
+    assert gif_path.exists()
+    assert gif_path.read_bytes()[:6] in (b"GIF87a", b"GIF89a")
+
+    trend_path = tmp_path / "trend.png"
+    render_history_trend_png(res_day2["history"], trend_path)  # type: ignore[arg-type]
+    assert trend_path.exists()
+    assert trend_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

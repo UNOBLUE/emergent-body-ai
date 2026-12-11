@@ -58,7 +58,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/evolution_checkpoint.json reports/daily/ experiments/daily_trajectory.svg
+          git add state/evolution_checkpoint.json reports/daily/ experiments/daily_trajectory.svg experiments/daily_evolution.gif experiments/daily_trend.png
           if ! git diff --cached --quiet; then
             git commit -m "chore(evolution): daily observation update ($(date +%Y-%m-%d))"
             git push
