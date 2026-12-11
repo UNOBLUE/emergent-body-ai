@@ -6,4 +6,5 @@ __pycache__/
 .DS_Store
 outputs/
 *.gif
+!experiments/daily_evolution.gif
 *.mp4
