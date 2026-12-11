@@ -39,6 +39,11 @@ class EnvironmentConfig:
     temp_gradient_x: float = 0.015
     max_nutrients: int = 8
     nutrient_energy: float = 0.35
+    biome: str = "ocean"
+    viscosity: float = 0.85
+    ground_friction: float = 0.0
+    gravity: float = 0.0
+    desiccation_hazard: float = 0.0
 
 
 @dataclass
@@ -139,3 +144,25 @@ class Environment2D:
                 amount=self.config.nutrient_energy,
                 radius=self.nutrients[idx].radius,
             )
+
+    def set_biome(self, biome: str) -> None:
+        """Transition environment physics and desiccation stress (ocean -> shallow -> land)."""
+        presets = {
+            "ocean": (0.85, 0.0, 0.0, 0.0),
+            "shallow": (0.55, 0.35, 0.3, 0.0025),
+            "land": (0.25, 0.75, 0.7, 0.006),
+        }
+        visc, friction, grav, hazard = presets.get(biome, presets["ocean"])
+        self.config = EnvironmentConfig(
+            width=self.config.width,
+            height=self.config.height,
+            base_temp=self.config.base_temp,
+            temp_gradient_x=self.config.temp_gradient_x,
+            max_nutrients=self.config.max_nutrients,
+            nutrient_energy=self.config.nutrient_energy,
+            biome=biome,
+            viscosity=visc,
+            ground_friction=friction,
+            gravity=grav,
+            desiccation_hazard=hazard,
+        )

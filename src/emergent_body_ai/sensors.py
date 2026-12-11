@@ -61,6 +61,41 @@ class BodySensors:
             energy_deficit,
         ]
 
+    @staticmethod
+    def sense_with_social(
+        body: SegmentedBody,
+        env: Environment2D,
+        state: HomeostaticState,
+        genome: Genome,
+        neighbors: Sequence[tuple[float, float, float]],
+        phys_cfg: PhysiologyConfig = PhysiologyConfig(),
+    ) -> list[float]:
+        """Return 9-dimensional sensory vector including nearest-neighbor social/predation cues.
+
+        neighbors: sequence of (other_x, other_y, other_body_size) excluding self.
+        """
+        base = BodySensors.sense(body, env, state, genome, phys_cfg)
+        self_size = body.body_width * body.num_segments
+        nearest_lat = 0.0
+        nearest_size_diff = 0.0
+        best_dist2 = 1e9
+
+        cos_h = math.cos(body.heading)
+        sin_h = math.sin(body.heading)
+        for ox, oy, osize in neighbors:
+            dx = ox - body.x
+            dy = oy - body.y
+            d2 = dx * dx + dy * dy
+            if 1e-9 < d2 < best_dist2 and d2 <= 25.0:
+                best_dist2 = d2
+                dist = math.sqrt(d2)
+                ux, uy = dx / dist, dy / dist
+                proximity = 1.0 / (1.0 + dist)
+                nearest_lat = (-ux * sin_h + uy * cos_h) * proximity * genome.contact_sensitivity
+                nearest_size_diff = max(-1.0, min(1.0, (osize - self_size) * 0.5))
+
+        return base + [nearest_lat, nearest_size_diff]
+
 
 @dataclass
 class SensoryAdapter:
