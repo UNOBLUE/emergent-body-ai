@@ -36,6 +36,9 @@ class Genome:
     oja_decay: float = 0.1
     homeostatic_mod_gain: float = 1.0
     memory_decay: float = 0.90
+    adaptation_rate: float = 0.25
+    neuromod_gain: float = 0.8
+    exploration_drive_bias: float = 0.5
 
     @classmethod
     def random(
@@ -83,6 +86,9 @@ class Genome:
             oja_decay=rng.uniform(0.02, 0.25),
             homeostatic_mod_gain=rng.uniform(0.2, 2.0),
             memory_decay=rng.uniform(0.75, 0.96),
+            adaptation_rate=rng.uniform(0.05, 0.50),
+            neuromod_gain=rng.uniform(0.2, 1.8),
+            exploration_drive_bias=rng.uniform(0.1, 1.0),
         )
 
     def copy(self) -> Genome:
@@ -108,6 +114,9 @@ class Genome:
             oja_decay=self.oja_decay,
             homeostatic_mod_gain=self.homeostatic_mod_gain,
             memory_decay=self.memory_decay,
+            adaptation_rate=self.adaptation_rate,
+            neuromod_gain=self.neuromod_gain,
+            exploration_drive_bias=self.exploration_drive_bias,
         )
 
     def mutate(
@@ -138,6 +147,9 @@ class Genome:
             child.oja_decay = maybe_pert(child.oja_decay, 0.01, 0.50, 0.04)
             child.homeostatic_mod_gain = maybe_pert(child.homeostatic_mod_gain, 0.0, 3.0, 0.2)
             child.memory_decay = maybe_pert(child.memory_decay, 0.50, 0.99, 0.03)
+            child.adaptation_rate = maybe_pert(child.adaptation_rate, 0.02, 0.80, 0.05)
+            child.neuromod_gain = maybe_pert(child.neuromod_gain, 0.0, 2.5, 0.15)
+            child.exploration_drive_bias = maybe_pert(child.exploration_drive_bias, 0.0, 1.5, 0.10)
 
         child.taus = [maybe_pert(t, 0.2, 5.0, 0.2) for t in child.taus]
         child.biases = [maybe_pert(b, -3.5, 3.5) for b in child.biases]
@@ -185,6 +197,9 @@ class Genome:
             self.oja_decay,
             self.homeostatic_mod_gain,
             self.memory_decay,
+            self.adaptation_rate,
+            self.neuromod_gain,
+            self.exploration_drive_bias,
         ]
         vec.extend(self.taus)
         vec.extend(self.biases)
