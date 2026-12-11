@@ -30,7 +30,7 @@ def run_simulation(steps: int = 100) -> dict:
         seg.y = 5.0
 
     controller = SimpleNeuralController(weight_chem=1.0, weight_temp=0.5, weight_touch=1.0)
-    chem_sensor = ChemicalSensor(sensitivity=1.0)
+    chem_sensor = ChemicalSensor(sensitivity=1.0, sensor_offset=0.2)
     temp_sensor = TemperatureSensor()
     touch_sensor = TouchSensor()
 
@@ -44,7 +44,10 @@ def run_simulation(steps: int = 100) -> dict:
         head = body.segments[0]
         food_positions = [(f.x, f.y) for f in env.food_sources]
 
-        chem_sig = chem_sensor.sense(head.x, head.y, food_positions)
+        left_sig, right_sig = chem_sensor.sense_pair(head.x, head.y, head.angle, food_positions)
+        chem_sig = (left_sig + right_sig) / 2.0 if food_positions else 0.0
+        chem_steering = (right_sig - left_sig) * 5.0
+
         env_temp = env.get_temperature(head.x, head.y)
         temp_sig = temp_sensor.sense(env_temp)
 
@@ -54,7 +57,7 @@ def run_simulation(steps: int = 100) -> dict:
         )
         touch_sig = touch_sensor.sense(is_near_boundary)
 
-        thrust, steering = controller.compute_action(chem_sig, temp_sig, touch_sig)
+        thrust, steering = controller.compute_action(chem_sig, temp_sig, touch_sig, chem_steering=chem_steering)
         body.update_kinematics(thrust * 0.2, steering * 0.3)
 
         head.x, head.y = env.clamp_position(head.x, head.y)
