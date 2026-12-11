@@ -108,3 +108,24 @@ class HomeostaticState:
     def reproduce(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:
         """Consume reproductive energy cost and increment offspring count if eligible."""
         return self.spawn_offspring(config) is not None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "energy": self.energy,
+            "temperature": self.temperature,
+            "integrity": self.integrity,
+            "age": self.age,
+            "offspring_count": self.offspring_count,
+            "generation": self.generation,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> HomeostaticState:
+        return cls(
+            energy=float(data.get("energy", 0.6)),  # type: ignore[arg-type]
+            temperature=float(data.get("temperature", 0.5)),  # type: ignore[arg-type]
+            integrity=float(data.get("integrity", 1.0)),  # type: ignore[arg-type]
+            age=int(data.get("age", 0)),  # type: ignore[arg-type]
+            offspring_count=int(data.get("offspring_count", 0)),  # type: ignore[arg-type]
+            generation=int(data.get("generation", 0)),  # type: ignore[arg-type]
+        )

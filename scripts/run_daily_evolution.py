@@ -1,0 +1,609 @@
+"""Daily continuous biological evolution runner with checkpointing and email directives."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import math
+import os
+import random
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR / "src"))
+sys.path.insert(0, str(ROOT_DIR / "scripts"))
+
+from emergent_body_ai.body import SegmentedBody
+from emergent_body_ai.checkpoint import (
+    EvolutionCheckpoint,
+    SavedOrganism,
+    load_checkpoint,
+    save_checkpoint,
+)
+from emergent_body_ai.controller import (
+    EnvironmentController,
+    EnvironmentParameters,
+    compute_control_reward,
+)
+from emergent_body_ai.diversity import MAPElitesArchive, resolve_predation
+from emergent_body_ai.environment import Environment2D, EnvironmentConfig
+from emergent_body_ai.genome import Genome, genetic_diversity
+from emergent_body_ai.mail_directive import (
+    EvolutionDirective,
+    apply_directive_to_params,
+    fetch_latest_reply_directive,
+    parse_directive_text,
+)
+from emergent_body_ai.nervous_system import CTRNN
+from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
+from emergent_body_ai.selection import select_survivors
+from emergent_body_ai.sensors import BodySensors, SensoryAdapter
+from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+from emergent_body_ai.visualization import (
+    AgentTracePoint,
+    StepSnapshot,
+    render_simulation_svg,
+)
+
+JST = dt.timezone(dt.timedelta(hours=9))
+
+
+@dataclass
+class DailyOrganism:
+    agent_id: int
+    genome: Genome
+    body: SegmentedBody
+    brain: CTRNN
+    adapter: SensoryAdapter
+    state: HomeostaticState
+    recent_forage: float = 0.0
+
+
+def _build_organism(
+    agent_id: int,
+    genome: Genome,
+    x: float,
+    y: float,
+    heading: float,
+    state: HomeostaticState,
+) -> DailyOrganism:
+    return DailyOrganism(
+        agent_id=agent_id,
+        genome=genome,
+        body=SegmentedBody(
+            x=x,
+            y=y,
+            heading=heading,
+            num_segments=genome.num_segments,
+            segment_length=genome.segment_length,
+            body_width=genome.body_width,
+            appendage_type=genome.appendage_type,
+        ),
+        brain=CTRNN(genome=genome),
+        adapter=SensoryAdapter(num_channels=genome.num_inputs),
+        state=state,
+    )
+
+
+def _morph_diversity(organisms: list[DailyOrganism]) -> float:
+    if not organisms:
+        return 0.0
+    unique_morphs = {
+        (o.genome.num_segments, o.genome.appendage_type, o.genome.num_neurons)
+        for o in organisms
+    }
+    return min(1.0, len(unique_morphs) / 10.0)
+
+
+def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60) -> dict[str, float]:
+    if not organisms:
+        return {"unseen_survival_rate": 0.0, "unseen_mean_drive": 1.0}
+    rng = random.Random(seed + 777)
+    cfg = EnvironmentConfig(
+        max_nutrients=10,
+        nutrient_energy=0.40,
+        temp_gradient_x=-0.025,
+        viscosity=0.45,
+        ground_friction=0.45,
+        gravity=0.40,
+        desiccation_hazard=0.003,
+    )
+    phys_cfg = PhysiologyConfig(max_age=450, basal_metabolism=0.0020)
+    env = Environment2D(config=cfg)
+    env.spawn_nutrients(rng)
+    clones = [
+        _build_organism(
+            idx + 1,
+            o.genome.copy(),
+            rng.uniform(3.0, cfg.width - 3.0),
+            rng.uniform(3.0, cfg.height - 3.0),
+            rng.uniform(0.0, 6.283185307),
+            HomeostaticState(),
+        )
+        for idx, o in enumerate(organisms[:15])
+    ]
+    drives: list[float] = []
+    for _ in range(steps):
+        env.spawn_nutrients(rng)
+        for org in clones:
+            if not org.state.is_alive(phys_cfg):
+                continue
+            raw = BodySensors.sense_with_social(org.body, env, org.state, org.genome, [], phys_cfg)
+            vec, cm = org.adapter.adapt(raw, org.genome.adaptation_rate)
+            deficit = max(0.0, phys_cfg.optimal_energy - org.state.energy)
+            nm = min(1.0, max(-1.0, deficit * 2.0 + org.genome.exploration_drive_bias - org.recent_forage * 2.5))
+            org.brain.step(vec, dt=0.1, neuromod_state=nm)
+            lm, rm = org.brain.motor_outputs(org.body.num_segments)
+            _, _, cost = org.body.step_physics(
+                lm, rm,
+                muscle_strength=org.genome.muscle_strength,
+                viscosity=env.config.viscosity,
+                ground_friction=env.config.ground_friction,
+                gravity=env.config.gravity,
+                dt=0.1,
+            )
+            org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
+            org.state.step_metabolism(movement_cost=cost, config=phys_cfg)
+            ambient = env.temperature_at(org.body.x, org.body.y)
+            hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
+            org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=phys_cfg)
+            gained = env.forage(org.body.x, org.body.y, reach=1.3)
+            org.recent_forage = 0.85 * org.recent_forage + gained
+            if gained > 0.0:
+                org.state.consume_nutrient(gained, config=phys_cfg)
+            drives.append(org.state.homeostatic_drive(phys_cfg))
+            org.brain.apply_plasticity(modulator=gained * 2.0 + 0.5 * cm, dt=0.1)
+    survivors = sum(1 for c in clones if c.state.is_alive(phys_cfg))
+    return {
+        "unseen_survival_rate": round(survivors / max(1, len(clones)), 4),
+        "unseen_mean_drive": round(sum(drives) / len(drives), 6) if drives else 1.0,
+    }
+
+
+def run_daily_cycle(
+    checkpoint_path: Path,
+    epochs: int = 3,
+    epoch_steps: int = 60,
+    directive: EvolutionDirective | None = None,
+    seed_base: int = 42,
+) -> dict[str, object]:
+    """Load checkpoint (or initialize), run slow evolution, adjust environment, and save."""
+    cp = load_checkpoint(checkpoint_path)
+    if cp is None:
+        cp = EvolutionCheckpoint()
+
+    rng = random.Random(seed_base + cp.day_count)
+    env_cfg = cp.env_params.apply_to_config(EnvironmentConfig(max_nutrients=16, nutrient_energy=0.45))
+    phys_cfg = PhysiologyConfig(
+        max_age=450,
+        basal_metabolism=0.0020,
+        reproduction_energy_threshold=0.80,
+        reproduction_cost=0.38,
+    )
+
+    applied_directive_summary = "なし"
+    if directive is not None and not directive.is_empty():
+        if directive.strategy is not None:
+            cp.strategy = directive.strategy
+        cp.env_params = apply_directive_to_params(cp.env_params, directive)
+        env_cfg = cp.env_params.apply_to_config(env_cfg)
+        if directive.steps_override is not None:
+            epoch_steps = max(20, directive.steps_override // max(1, epochs))
+        if directive.message_id and directive.message_id not in cp.processed_message_ids:
+            cp.processed_message_ids.append(directive.message_id)
+        applied_directive_summary = (
+            f"source={directive.source}, event={directive.event}, strategy={directive.strategy}, "
+            f"nutrients_delta={directive.nutrients_delta}, raw='{directive.raw_text[:80]}'"
+        )
+
+    env = Environment2D(config=env_cfg)
+    env.spawn_nutrients(rng)
+
+    if cp.organisms:
+        organisms = [
+            _build_organism(s.agent_id, s.genome, s.x, s.y, s.heading, s.state)
+            for s in cp.organisms
+        ]
+    else:
+        organisms = []
+        for _ in range(30):
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=9, plasticity_enabled=True)
+            organisms.append(
+                _build_organism(
+                    cp.next_agent_id,
+                    g,
+                    rng.uniform(3.0, env_cfg.width - 3.0),
+                    rng.uniform(3.0, env_cfg.height - 3.0),
+                    rng.uniform(0.0, 6.283185307),
+                    HomeostaticState(),
+                )
+            )
+            cp.next_agent_id += 1
+
+    archive = cp.archive
+    controller = EnvironmentController(strategy=cp.strategy)
+    prev_evo_state = (
+        EvolutionState(**cp.last_evo_state)  # type: ignore[arg-type]
+        if cp.last_evo_state is not None
+        else None
+    )
+
+    snapshots: list[StepSnapshot] = []
+    traces: list[AgentTracePoint] = []
+    regimes_seen: list[str] = []
+    last_analysis = None
+    last_reward = 0.0
+    local_step = 0
+    mut_rate = 0.15 * cp.env_params.mutation_rate_boost
+
+    for _ in range(epochs):
+        births_in_epoch = 0
+        epoch_drives: list[float] = []
+        visited_cells: set[tuple[int, int]] = set()
+
+        for _ in range(epoch_steps):
+            env.spawn_nutrients(rng)
+            next_orgs: list[DailyOrganism] = []
+            step_drives: list[float] = []
+            positions = [
+                (o.agent_id, o.body.x, o.body.y, o.body.body_width * o.body.num_segments)
+                for o in organisms
+            ]
+
+            for org in organisms:
+                if not org.state.is_alive(phys_cfg):
+                    continue
+                gx = min(4, max(0, int((org.body.x / env.config.width) * 5)))
+                gy = min(4, max(0, int((org.body.y / env.config.height) * 5)))
+                visited_cells.add((gx, gy))
+
+                neighbors = [(nx, ny, nsize) for nid, nx, ny, nsize in positions if nid != org.agent_id]
+                prev_drive = org.state.homeostatic_drive(phys_cfg)
+                raw = BodySensors.sense_with_social(org.body, env, org.state, org.genome, neighbors, phys_cfg)
+                vec, cm = org.adapter.adapt(raw, org.genome.adaptation_rate)
+
+                deficit = max(0.0, phys_cfg.optimal_energy - org.state.energy)
+                nm = min(1.0, max(-1.0, deficit * 2.0 + org.genome.exploration_drive_bias - org.recent_forage * 2.5))
+                org.brain.step(vec, dt=0.1, neuromod_state=nm)
+                lm, rm = org.brain.motor_outputs(org.body.num_segments)
+                _, _, movement_cost = org.body.step_physics(
+                    lm, rm,
+                    muscle_strength=org.genome.muscle_strength,
+                    viscosity=env.config.viscosity,
+                    ground_friction=env.config.ground_friction,
+                    gravity=env.config.gravity,
+                    dt=0.1,
+                )
+                org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
+
+                morph_mult = org.genome.basal_metabolism_scale * (
+                    1.0 + 0.12 * org.genome.predation_trait + 0.08 * org.genome.desiccation_resistance
+                )
+                step_cfg = PhysiologyConfig(
+                    optimal_energy=phys_cfg.optimal_energy,
+                    optimal_temp=phys_cfg.optimal_temp,
+                    optimal_integrity=phys_cfg.optimal_integrity,
+                    max_energy=phys_cfg.max_energy,
+                    basal_metabolism=phys_cfg.basal_metabolism * morph_mult,
+                    max_age=phys_cfg.max_age,
+                    reproduction_energy_threshold=phys_cfg.reproduction_energy_threshold,
+                    reproduction_cost=phys_cfg.reproduction_cost,
+                    thermal_transfer_rate=phys_cfg.thermal_transfer_rate,
+                    integrity_recovery_rate=phys_cfg.integrity_recovery_rate,
+                )
+                org.state.step_metabolism(movement_cost=movement_cost, config=step_cfg)
+                ambient = env.temperature_at(org.body.x, org.body.y)
+                hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
+                org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
+
+                gained = env.forage(org.body.x, org.body.y, reach=1.3)
+                org.recent_forage = 0.85 * org.recent_forage + gained
+                if gained > 0.0:
+                    org.state.consume_nutrient(gained, config=step_cfg)
+
+                drive = org.state.homeostatic_drive(step_cfg)
+                step_drives.append(drive)
+                epoch_drives.append(drive)
+
+                org.brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
+                if org.state.is_alive(step_cfg):
+                    archive.update(
+                        genome=org.genome,
+                        fitness=org.state.fitness_score(step_cfg),
+                        desc_x=min(1.0, org.genome.morphological_complexity() / 4.0),
+                        desc_y=org.genome.predation_trait,
+                    )
+
+                offspring_state = org.state.spawn_offspring(step_cfg)
+                if offspring_state is not None:
+                    cp.total_births += 1
+                    births_in_epoch += 1
+                    cp.max_generation = max(cp.max_generation, offspring_state.generation)
+                    child_genome = org.genome.mutate(
+                        rng,
+                        mutation_rate=mut_rate,
+                        mutate_plasticity=True,
+                        mutate_morphology=True,
+                        mutate_neural_structure=True,
+                        max_segments=7,
+                    )
+                    ox, oy = env.clamp_position(
+                        org.body.x + rng.uniform(-0.6, 0.6),
+                        org.body.y + rng.uniform(-0.6, 0.6),
+                    )
+                    next_orgs.append(
+                        _build_organism(
+                            cp.next_agent_id,
+                            child_genome,
+                            ox,
+                            oy,
+                            rng.uniform(0.0, 6.283185307),
+                            offspring_state,
+                        )
+                    )
+                    cp.next_agent_id += 1
+
+                if org.state.is_alive(step_cfg):
+                    next_orgs.append(org)
+
+            for i in range(len(next_orgs)):
+                pred = next_orgs[i]
+                if pred.genome.predation_trait < 0.35 or not pred.state.is_alive(phys_cfg):
+                    continue
+                for j in range(len(next_orgs)):
+                    if i == j:
+                        continue
+                    prey = next_orgs[j]
+                    if not prey.state.is_alive(phys_cfg):
+                        continue
+                    if math.hypot(pred.body.x - prey.body.x, pred.body.y - prey.body.y) <= 1.1:
+                        if resolve_predation(
+                            pred.body.body_width * pred.body.num_segments,
+                            pred.genome.predation_trait,
+                            pred.state,
+                            prey.body.body_width * prey.body.num_segments,
+                            prey.genome.desiccation_resistance,
+                            prey.state,
+                            phys_cfg,
+                        ) > 0.0:
+                            break
+
+            next_orgs = [o for o in next_orgs if o.state.is_alive(phys_cfg)]
+            organisms = select_survivors(
+                next_orgs,
+                max_population=40,
+                fitness_fn=lambda o: o.state.fitness_score(phys_cfg),
+                rng=rng,
+            )
+            if 0 < len(organisms) < 5:
+                elite = archive.sample_genome(rng)
+                if elite is not None:
+                    organisms.append(
+                        _build_organism(
+                            cp.next_agent_id,
+                            elite.mutate(
+                                rng,
+                                mutate_plasticity=True,
+                                mutate_morphology=True,
+                                mutate_neural_structure=True,
+                                max_segments=7,
+                            ),
+                            rng.uniform(2.0, env_cfg.width - 2.0),
+                            rng.uniform(2.0, env_cfg.height - 2.0),
+                            rng.uniform(0.0, 6.283185307),
+                            HomeostaticState(),
+                        )
+                    )
+                    cp.next_agent_id += 1
+
+            mean_energy = sum(o.state.energy for o in organisms) / len(organisms) if organisms else 0.0
+            mean_temp = sum(o.state.temperature for o in organisms) / len(organisms) if organisms else 0.0
+            mean_step_drive = sum(step_drives) / len(step_drives) if step_drives else 0.0
+            snapshots.append(
+                StepSnapshot(
+                    step=local_step,
+                    population=len(organisms),
+                    total_births=cp.total_births,
+                    max_generation=cp.max_generation,
+                    mean_energy=round(mean_energy, 6),
+                    mean_temperature=round(mean_temp, 6),
+                    mean_drive=round(mean_step_drive, 6),
+                    nutrient_count=len(env.nutrients),
+                )
+            )
+            if local_step % 10 == 0:
+                for o in organisms:
+                    traces.append(
+                        AgentTracePoint(
+                            step=local_step,
+                            agent_id=o.agent_id,
+                            generation=o.state.generation,
+                            x=round(o.body.x, 4),
+                            y=round(o.body.y, 4),
+                            energy=round(o.state.energy, 4),
+                            temperature=round(o.state.temperature, 4),
+                        )
+                    )
+            local_step += 1
+            cp.total_steps += 1
+
+        evo_state = EvolutionState(
+            epoch=cp.total_epochs,
+            population=len(organisms),
+            births_in_epoch=births_in_epoch,
+            mean_fitness=round(
+                sum(o.state.fitness_score(phys_cfg) for o in organisms) / len(organisms), 6
+            ) if organisms else 0.0,
+            mean_drive=round(sum(epoch_drives) / len(epoch_drives), 6) if epoch_drives else 1.0,
+            genetic_diversity=round(genetic_diversity([o.genome for o in organisms]), 6),
+            morphological_diversity=round(_morph_diversity(organisms), 4),
+            mean_complexity=round(
+                sum(o.genome.morphological_complexity() for o in organisms) / len(organisms), 4
+            ) if organisms else 0.0,
+            map_elites_coverage=round(archive.coverage(), 4),
+            spatial_coverage=round(len(visited_cells) / 25.0, 4),
+            mean_plasticity=round(
+                sum(o.brain.plasticity_magnitude() for o in organisms) / len(organisms), 6
+            ) if organisms else 0.0,
+        )
+        analysis = EvolutionStateEstimator.analyze(evo_state, prev_evo_state)
+        regimes_seen.append(analysis.regime)
+        if analysis.regime in ("stagnant", "converged"):
+            cp.stagnation_streak += 1
+        else:
+            cp.stagnation_streak = 0
+
+        if prev_evo_state is not None:
+            last_reward = compute_control_reward(prev_evo_state, evo_state)
+
+        proposed = controller.propose(cp.env_params, evo_state, analysis, rng, stagnation_streak=cp.stagnation_streak)
+        cp.env_params = controller.validate(proposed, evo_state, analysis)
+        env.config = cp.env_params.apply_to_config(env.config)
+        prev_evo_state = evo_state
+        cp.total_epochs += 1
+
+    unseen = _evaluate_unseen(organisms, seed=seed_base + cp.day_count)
+    cp.day_count += 1
+    cp.organisms = [
+        SavedOrganism(o.agent_id, o.body.x, o.body.y, o.body.heading, o.genome, o.state)
+        for o in organisms
+    ]
+    cp.archive = archive
+    cp.last_evo_state = prev_evo_state.to_dict() if prev_evo_state is not None else None
+
+    mean_neurons = round(sum(o.genome.num_neurons for o in organisms) / len(organisms), 2) if organisms else 0.0
+    mean_segments = round(sum(o.genome.num_segments for o in organisms) / len(organisms), 2) if organisms else 0.0
+    app_dist = dict(Counter(o.genome.appendage_type for o in organisms))
+
+    summary = {
+        "day": cp.day_count,
+        "total_epochs": cp.total_epochs,
+        "total_steps": cp.total_steps,
+        "population": len(organisms),
+        "total_births": cp.total_births,
+        "max_generation": cp.max_generation,
+        "regime": regimes_seen[-1] if regimes_seen else "unknown",
+        "stagnation_streak": cp.stagnation_streak,
+        "active_event": cp.env_params.active_event,
+        "strategy": cp.strategy,
+        "mean_neurons": mean_neurons,
+        "mean_segments": mean_segments,
+        "appendage_distribution": app_dist,
+        "map_elites_coverage": round(archive.coverage(), 4),
+        "genetic_diversity": round(genetic_diversity([o.genome for o in organisms]), 6),
+        "unseen_survival_rate": unseen["unseen_survival_rate"],
+        "unseen_mean_drive": unseen["unseen_mean_drive"],
+        "control_reward": last_reward,
+        "applied_directive": applied_directive_summary,
+    }
+    cp.history.append(summary)
+    save_checkpoint(checkpoint_path, cp)
+
+    svg = render_simulation_svg(
+        snapshots=snapshots,
+        traces=traces,
+        nutrients=[(round(n.x, 4), round(n.y, 4)) for n in env.nutrients],
+        width=env.config.width,
+        height=env.config.height,
+        base_temp=env.config.base_temp,
+        temp_gradient_x=env.config.temp_gradient_x,
+    )
+    return {
+        "summary": summary,
+        "env_params": cp.env_params.to_dict(),
+        "svg": svg,
+        "analysis": analysis,
+    }
+
+
+def _format_daily_report(result: dict[str, object], date_str: str) -> str:
+    s: dict[str, object] = result["summary"]  # type: ignore[assignment]
+    ep: dict[str, object] = result["env_params"]  # type: ignore[assignment]
+    return (
+        f"# 生物進化 日次観察レポート (Day {s['day']} / {date_str})\n\n"
+        f"## 1. 進化サマリー\n"
+        f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
+        f"- **生存個体数 / 累計出生数 / 最大世代**: `{s['population']}` / `{s['total_births']}` / `{s['max_generation']}`\n"
+        f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
+        f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}`\n"
+        f"- **反映された指示**: {s['applied_directive']}\n\n"
+        f"## 2. 身体・神経・多様性の変化\n"
+        f"- **平均ニューロン数 / 平均体節数**: `{s['mean_neurons']}` / `{s['mean_segments']}`\n"
+        f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
+        f"- **MAP-Elites カバレッジ / 遺伝的多様性**: `{s['map_elites_coverage']}` / `{s['genetic_diversity']}`\n"
+        f"- **未知環境適応テスト**: 生存率 `{s['unseen_survival_rate']}`, 平均偏差 `{s['unseen_mean_drive']}`\n\n"
+        f"## 3. 次回に向けた環境パラメータ\n"
+        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`\n"
+        f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
+        f"---\n\n"
+        f"### メール返信による指示方法\n"
+        f"このメールにそのまま返信すると、次回の自動実行で指示が反映されます：\n"
+        f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `イベント解除`\n"
+        f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖`\n"
+        f"- 制御モード: `適応` / `固定` / `ランダム`\n"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run daily continuous biological evolution cycle.")
+    parser.add_argument("--checkpoint", default=str(ROOT_DIR / "state" / "evolution_checkpoint.json"))
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--epoch-steps", type=int, default=60)
+    parser.add_argument("--directive", default="", help="Optional manual directive text.")
+    parser.add_argument("--no-email", action="store_true")
+    args = parser.parse_args()
+
+    sender = os.environ.get("GMAIL_ADDRESS", "").strip()
+    password = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+    recipient = os.environ.get("GMAIL_TO", "").strip() or sender
+
+    cp_path = Path(args.checkpoint)
+    existing_cp = load_checkpoint(cp_path)
+    seen_ids = existing_cp.processed_message_ids if existing_cp is not None else []
+
+    directive: EvolutionDirective | None = None
+    if args.directive.strip():
+        directive = parse_directive_text(args.directive, source="manual")
+    elif not args.no_email and sender and password:
+        directive = fetch_latest_reply_directive(
+            gmail_address=sender,
+            app_password=password,
+            allowed_senders=[recipient, sender],
+            processed_message_ids=seen_ids,
+        )
+
+    result = run_daily_cycle(
+        checkpoint_path=cp_path,
+        epochs=args.epochs,
+        epoch_steps=args.epoch_steps,
+        directive=directive,
+    )
+    today = dt.datetime.now(JST).date().isoformat()
+    report_md = _format_daily_report(result, today)
+
+    report_path = ROOT_DIR / "reports" / "daily" / f"{today}_evolution.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(report_md, encoding="utf-8")
+
+    svg_path = ROOT_DIR / "experiments" / "daily_trajectory.svg"
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    svg_path.write_text(str(result["svg"]), encoding="utf-8")
+
+    print(report_md)
+
+    if not args.no_email and sender and password and recipient:
+        from notify_gmail import send_email
+
+        day_num = result["summary"]["day"]  # type: ignore[index]
+        subject = f"[emergent-body-ai] Day {day_num} 進化観察レポート ({today})"
+        send_email(subject, report_md, sender, password, recipient)
+        print(f"Sent daily evolution email to {recipient}.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

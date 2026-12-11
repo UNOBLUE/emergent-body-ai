@@ -62,6 +62,35 @@ class MAPElitesArchive:
         key = rng.choice(list(self.cells.keys()))
         return self.cells[key].genome.copy()
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "bins_x": self.bins_x,
+            "bins_y": self.bins_y,
+            "cells": {
+                f"{bx},{by}": {
+                    "fitness": entry.fitness,
+                    "genome": entry.genome.to_dict(),
+                }
+                for (bx, by), entry in self.cells.items()
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> MAPElitesArchive:
+        archive = cls(
+            bins_x=int(data.get("bins_x", 5)),  # type: ignore[arg-type]
+            bins_y=int(data.get("bins_y", 5)),  # type: ignore[arg-type]
+        )
+        raw_cells = data.get("cells", {})
+        if isinstance(raw_cells, dict):
+            for key_str, val in raw_cells.items():
+                bx_s, by_s = str(key_str).split(",")
+                archive.cells[(int(bx_s), int(by_s))] = ArchiveEntry(
+                    genome=Genome.from_dict(val["genome"]),
+                    fitness=float(val["fitness"]),
+                )
+        return archive
+
 
 def resolve_predation(
     predator_size: float,

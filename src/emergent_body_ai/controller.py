@@ -13,6 +13,7 @@ from emergent_body_ai.state_estimator import EvolutionAnalysis, EvolutionState
 class EnvironmentParameters:
     """Controllable environmental selection-pressure parameters."""
 
+    base_temp: float = 0.5
     temp_gradient_x: float = 0.015
     max_nutrients: int = 16
     nutrient_energy: float = 0.45
@@ -20,10 +21,13 @@ class EnvironmentParameters:
     ground_friction: float = 0.0
     gravity: float = 0.0
     desiccation_hazard: float = 0.0
+    active_event: str = "none"  # "none" | "cambrian_explosion" | "snowball_earth" | "meteor_impact"
+    mutation_rate_boost: float = 1.0
 
     @classmethod
     def from_env_config(cls, cfg: EnvironmentConfig) -> EnvironmentParameters:
         return cls(
+            base_temp=cfg.base_temp,
             temp_gradient_x=cfg.temp_gradient_x,
             max_nutrients=cfg.max_nutrients,
             nutrient_energy=cfg.nutrient_energy,
@@ -37,7 +41,7 @@ class EnvironmentParameters:
         return EnvironmentConfig(
             width=base.width,
             height=base.height,
-            base_temp=base.base_temp,
+            base_temp=self.base_temp,
             temp_gradient_x=self.temp_gradient_x,
             max_nutrients=self.max_nutrients,
             nutrient_energy=self.nutrient_energy,
@@ -47,6 +51,97 @@ class EnvironmentParameters:
             gravity=self.gravity,
             desiccation_hazard=self.desiccation_hazard,
         )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "base_temp": self.base_temp,
+            "temp_gradient_x": self.temp_gradient_x,
+            "max_nutrients": self.max_nutrients,
+            "nutrient_energy": self.nutrient_energy,
+            "viscosity": self.viscosity,
+            "ground_friction": self.ground_friction,
+            "gravity": self.gravity,
+            "desiccation_hazard": self.desiccation_hazard,
+            "active_event": self.active_event,
+            "mutation_rate_boost": self.mutation_rate_boost,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> EnvironmentParameters:
+        return cls(
+            base_temp=float(data.get("base_temp", 0.5)),  # type: ignore[arg-type]
+            temp_gradient_x=float(data.get("temp_gradient_x", 0.015)),  # type: ignore[arg-type]
+            max_nutrients=int(data.get("max_nutrients", 16)),  # type: ignore[arg-type]
+            nutrient_energy=float(data.get("nutrient_energy", 0.45)),  # type: ignore[arg-type]
+            viscosity=float(data.get("viscosity", 0.85)),  # type: ignore[arg-type]
+            ground_friction=float(data.get("ground_friction", 0.0)),  # type: ignore[arg-type]
+            gravity=float(data.get("gravity", 0.0)),  # type: ignore[arg-type]
+            desiccation_hazard=float(data.get("desiccation_hazard", 0.0)),  # type: ignore[arg-type]
+            active_event=str(data.get("active_event", "none")),
+            mutation_rate_boost=float(data.get("mutation_rate_boost", 1.0)),  # type: ignore[arg-type]
+        )
+
+
+MACRO_EVENTS: tuple[str, ...] = (
+    "cambrian_explosion",
+    "snowball_earth",
+    "meteor_impact",
+)
+
+
+def apply_macro_event(params: EnvironmentParameters, event_name: str) -> EnvironmentParameters:
+    """Apply a biological-history macro-evolutionary event to environment parameters."""
+    if event_name == "cambrian_explosion":
+        return EnvironmentParameters(
+            base_temp=0.52,
+            temp_gradient_x=0.022,
+            max_nutrients=22,
+            nutrient_energy=0.50,
+            viscosity=params.viscosity,
+            ground_friction=params.ground_friction,
+            gravity=params.gravity,
+            desiccation_hazard=min(0.002, params.desiccation_hazard),
+            active_event="cambrian_explosion",
+            mutation_rate_boost=1.6,
+        )
+    if event_name == "snowball_earth":
+        return EnvironmentParameters(
+            base_temp=0.24,
+            temp_gradient_x=0.032,
+            max_nutrients=max(12, params.max_nutrients - 2),
+            nutrient_energy=params.nutrient_energy,
+            viscosity=min(0.95, params.viscosity + 0.10),
+            ground_friction=params.ground_friction,
+            gravity=params.gravity,
+            desiccation_hazard=params.desiccation_hazard,
+            active_event="snowball_earth",
+            mutation_rate_boost=1.25,
+        )
+    if event_name == "meteor_impact":
+        return EnvironmentParameters(
+            base_temp=0.35,
+            temp_gradient_x=-0.028,
+            max_nutrients=10,
+            nutrient_energy=0.38,
+            viscosity=params.viscosity,
+            ground_friction=min(0.75, params.ground_friction + 0.15),
+            gravity=params.gravity,
+            desiccation_hazard=min(0.005, params.desiccation_hazard + 0.002),
+            active_event="meteor_impact",
+            mutation_rate_boost=1.5,
+        )
+    return EnvironmentParameters(
+        base_temp=0.5,
+        temp_gradient_x=params.temp_gradient_x,
+        max_nutrients=params.max_nutrients,
+        nutrient_energy=params.nutrient_energy,
+        viscosity=params.viscosity,
+        ground_friction=params.ground_friction,
+        gravity=params.gravity,
+        desiccation_hazard=params.desiccation_hazard,
+        active_event="none",
+        mutation_rate_boost=1.0,
+    )
 
 
 def _clamp(val: float, low: float, high: float) -> float:
@@ -65,6 +160,7 @@ class EnvironmentController:
         state: EvolutionState,
         analysis: EvolutionAnalysis,
         rng: random.Random,
+        stagnation_streak: int = 0,
     ) -> EnvironmentParameters:
         """Propose next-epoch environmental parameters according to strategy."""
         if self.strategy == "fixed":
@@ -95,6 +191,9 @@ class EnvironmentController:
             )
 
         if analysis.regime in ("stagnant", "converged"):
+            if stagnation_streak >= 3:
+                chosen_event = rng.choice(MACRO_EVENTS)
+                return apply_macro_event(current, chosen_event)
             # Introduce novel selection pressure to break convergence
             flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
             return EnvironmentParameters(
@@ -136,6 +235,8 @@ class EnvironmentController:
                 ground_friction=min(0.35, proposed.ground_friction),
                 gravity=min(0.3, proposed.gravity),
                 desiccation_hazard=min(0.002, proposed.desiccation_hazard),
+                active_event="none",
+                mutation_rate_boost=1.0,
             )
         return proposed
 

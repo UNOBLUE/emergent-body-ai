@@ -1,0 +1,218 @@
+"""Parse and fetch human directives sent via email replies."""
+
+from __future__ import annotations
+
+import email
+import imaplib
+import re
+from dataclasses import dataclass
+from email.header import decode_header
+from email.utils import parseaddr
+from typing import Sequence
+
+from emergent_body_ai.controller import EnvironmentParameters, apply_macro_event
+
+
+@dataclass(frozen=True)
+class EvolutionDirective:
+    """Structured environmental/evolutionary directive from user."""
+
+    source: str = "none"
+    raw_text: str = ""
+    message_id: str | None = None
+    event: str | None = None
+    strategy: str | None = None
+    nutrients_delta: int = 0
+    desiccation_delta: float = 0.0
+    friction_delta: float = 0.0
+    base_temp_delta: float = 0.0
+    steps_override: int | None = None
+
+    def is_empty(self) -> bool:
+        return (
+            self.event is None
+            and self.strategy is None
+            and self.nutrients_delta == 0
+            and self.desiccation_delta == 0.0
+            and self.friction_delta == 0.0
+            and self.base_temp_delta == 0.0
+            and self.steps_override is None
+        )
+
+
+def strip_quoted_reply(text: str) -> str:
+    """Remove quoted previous email lines so instructions in the footer are not re-parsed."""
+    clean_lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(">"):
+            continue
+        if re.match(r"^On .+ wrote:$", stripped) or re.match(r"^\d{4}年\d{1,2}月\d{1,2}日.+:$", stripped):
+            break
+        if stripped.startswith("---"):
+            break
+        clean_lines.append(line)
+    return "\n".join(clean_lines).strip()
+
+
+def parse_directive_text(
+    text: str,
+    source: str = "email",
+    message_id: str | None = None,
+) -> EvolutionDirective:
+    """Safely parse natural-language or keyword directives from email reply text."""
+    body = strip_quoted_reply(text)
+    lower = body.lower()
+
+    event: str | None = None
+    if "カンブリア" in body or "cambrian" in lower:
+        event = "cambrian_explosion"
+    elif "スノーボール" in body or "snowball" in lower or "氷河" in body:
+        event = "snowball_earth"
+    elif "隕石" in body or "meteor" in lower:
+        event = "meteor_impact"
+    elif "イベント解除" in body or "通常" in body or "event=none" in lower:
+        event = "none"
+
+    strategy: str | None = None
+    if "固定" in body or "strategy=fixed" in lower:
+        strategy = "fixed"
+    elif "ランダム" in body or "strategy=random" in lower:
+        strategy = "random"
+    elif "適応" in body or "自動" in body or "strategy=adaptive" in lower:
+        strategy = "adaptive"
+
+    nutrients_delta = 0
+    if "栄養増" in body or "エサ増" in body or "more food" in lower:
+        nutrients_delta += 4
+    elif "栄養減" in body or "エサ減" in body or "less food" in lower:
+        nutrients_delta -= 3
+
+    desiccation_delta = 0.0
+    friction_delta = 0.0
+    if "乾燥強" in body or "陸上" in body or "drier" in lower:
+        desiccation_delta += 0.002
+        friction_delta += 0.15
+    elif "乾燥弱" in body or "海洋" in body or "wetter" in lower:
+        desiccation_delta -= 0.002
+        friction_delta -= 0.15
+
+    base_temp_delta = 0.0
+    if "寒冷" in body or "colder" in lower:
+        base_temp_delta -= 0.15
+    elif "温暖" in body or "warmer" in lower:
+        base_temp_delta += 0.15
+
+    steps_override: int | None = None
+    m_steps = re.search(r"(?:steps|ステップ)\s*[=＝:]\s*(\d+)", body, re.IGNORECASE)
+    if m_steps:
+        steps_override = min(500, max(20, int(m_steps.group(1))))
+
+    return EvolutionDirective(
+        source=source,
+        raw_text=body[:500],
+        message_id=message_id,
+        event=event,
+        strategy=strategy,
+        nutrients_delta=nutrients_delta,
+        desiccation_delta=desiccation_delta,
+        friction_delta=friction_delta,
+        base_temp_delta=base_temp_delta,
+        steps_override=steps_override,
+    )
+
+
+def apply_directive_to_params(
+    params: EnvironmentParameters,
+    directive: EvolutionDirective,
+) -> EnvironmentParameters:
+    """Apply parsed user directive onto current EnvironmentParameters."""
+    updated = params
+    if directive.event is not None:
+        updated = apply_macro_event(updated, directive.event)
+
+    return EnvironmentParameters(
+        base_temp=min(0.85, max(0.15, round(updated.base_temp + directive.base_temp_delta, 4))),
+        temp_gradient_x=updated.temp_gradient_x,
+        max_nutrients=min(24, max(8, updated.max_nutrients + directive.nutrients_delta)),
+        nutrient_energy=updated.nutrient_energy,
+        viscosity=updated.viscosity,
+        ground_friction=min(0.85, max(0.0, round(updated.ground_friction + directive.friction_delta, 4))),
+        gravity=updated.gravity,
+        desiccation_hazard=min(0.008, max(0.0, round(updated.desiccation_hazard + directive.desiccation_delta, 5))),
+        active_event=updated.active_event,
+        mutation_rate_boost=updated.mutation_rate_boost,
+    )
+
+
+def _decode_mime_header(value: str | None) -> str:
+    if not value:
+        return ""
+    parts = decode_header(value)
+    decoded: list[str] = []
+    for chunk, enc in parts:
+        if isinstance(chunk, bytes):
+            decoded.append(chunk.decode(enc or "utf-8", errors="replace"))
+        else:
+            decoded.append(str(chunk))
+    return "".join(decoded)
+
+
+def _extract_plain_text(msg: email.message.Message) -> str:
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition", "")):
+                payload = part.get_payload(decode=True)
+                if payload is not None:
+                    charset = part.get_content_charset() or "utf-8"
+                    return payload.decode(charset, errors="replace")
+        return ""
+    payload = msg.get_payload(decode=True)
+    if payload is None:
+        return ""
+    charset = msg.get_content_charset() or "utf-8"
+    return payload.decode(charset, errors="replace")
+
+
+def fetch_latest_reply_directive(
+    gmail_address: str,
+    app_password: str,
+    allowed_senders: Sequence[str],
+    processed_message_ids: Sequence[str],
+) -> EvolutionDirective | None:
+    """Check Gmail IMAP inbox for the latest authorized reply to [emergent-body-ai]."""
+    if not gmail_address or not app_password:
+        return None
+    allowed = {addr.strip().lower() for addr in allowed_senders if addr.strip()}
+    seen_ids = set(processed_message_ids)
+
+    try:
+        with imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=20) as imap:
+            imap.login(gmail_address, app_password)
+            imap.select("INBOX")
+            status, data = imap.search(None, '(SUBJECT "emergent-body-ai")')
+            if status != "OK" or not data or not data[0]:
+                return None
+            msg_nums = data[0].split()[-10:]
+            for num in reversed(msg_nums):
+                res, msg_data = imap.fetch(num, "(RFC822)")
+                if res != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                    continue
+                msg = email.message_from_bytes(msg_data[0][1])
+                msg_id = (msg.get("Message-ID") or "").strip()
+                if msg_id and msg_id in seen_ids:
+                    continue
+                _, from_addr = parseaddr(msg.get("From", ""))
+                if from_addr.lower() not in allowed:
+                    continue
+                subject = _decode_mime_header(msg.get("Subject"))
+                # Only treat Re: replies or explicit directive subjects as user instructions
+                if "re:" not in subject.lower() and "指示" not in subject:
+                    continue
+                body = _extract_plain_text(msg)
+                directive = parse_directive_text(body, source="email", message_id=msg_id or None)
+                if not directive.is_empty():
+                    return directive
+    except Exception:  # noqa: BLE001
+        return None
+    return None

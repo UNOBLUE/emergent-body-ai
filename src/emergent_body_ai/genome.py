@@ -137,7 +137,10 @@ class Genome:
         mutation_std: float = 0.25,
         mutate_plasticity: bool = True,
         mutate_morphology: bool = False,
+        mutate_neural_structure: bool = False,
         max_segments: int = 5,
+        min_neurons: int = 4,
+        max_neurons: int = 16,
     ) -> Genome:
         """Return a mutated offspring genome."""
         child = self.copy()
@@ -200,7 +203,112 @@ class Genome:
             if rng.random() < mutation_rate * 0.25:
                 child.appendage_type = rng.choice(APPENDAGE_TYPES)
 
+        if mutate_neural_structure:
+            # Gradual synapse pruning or weak reconnection (never abrupt)
+            if rng.random() < mutation_rate * 0.12 and child.num_neurons > 0:
+                r_idx = rng.randrange(child.num_neurons)
+                c_idx = rng.randrange(child.num_neurons)
+                if abs(child.weights[r_idx][c_idx]) > 0.05 and rng.random() < 0.5:
+                    child.weights[r_idx][c_idx] = 0.0
+                else:
+                    child.weights[r_idx][c_idx] = _clamp(
+                        child.weights[r_idx][c_idx] + rng.gauss(0.0, 0.20), -4.5, 4.5
+                    )
+            if rng.random() < mutation_rate * 0.12 and child.num_neurons > 0 and child.num_inputs > 0:
+                r_idx = rng.randrange(child.num_neurons)
+                i_idx = rng.randrange(child.num_inputs)
+                child.input_weights[r_idx][i_idx] = _clamp(
+                    child.input_weights[r_idx][i_idx] + rng.gauss(0.0, 0.20), -4.0, 4.0
+                )
+
+            # Gradual neuron count change (+/- 1 only, weak initial coupling)
+            if rng.random() < mutation_rate * 0.08:
+                delta_n = rng.choice([-1, 1])
+                new_n = int(_clamp(child.num_neurons + delta_n, min_neurons, max_neurons))
+                if new_n > child.num_neurons:
+                    for row in child.weights:
+                        row.append(rng.gauss(0.0, 0.12))
+                    child.weights.append([rng.gauss(0.0, 0.12) for _ in range(new_n)])
+                    child.taus.append(rng.uniform(0.5, 2.5))
+                    child.biases.append(rng.gauss(0.0, 0.2))
+                    child.input_weights.append([rng.gauss(0.0, 0.15) for _ in range(child.num_inputs)])
+                    for row in child.output_weights:
+                        row.append(rng.gauss(0.0, 0.12))
+                    child.num_neurons = new_n
+                elif new_n < child.num_neurons:
+                    child.num_neurons = new_n
+                    child.taus = child.taus[:new_n]
+                    child.biases = child.biases[:new_n]
+                    child.weights = [row[:new_n] for row in child.weights[:new_n]]
+                    child.input_weights = child.input_weights[:new_n]
+                    child.output_weights = [row[:new_n] for row in child.output_weights]
+
         return child
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize genome to JSON-compatible dictionary."""
+        return {
+            "num_segments": self.num_segments,
+            "segment_length": self.segment_length,
+            "muscle_strength": self.muscle_strength,
+            "chemotaxis_sensitivity": self.chemotaxis_sensitivity,
+            "thermo_sensitivity": self.thermo_sensitivity,
+            "contact_sensitivity": self.contact_sensitivity,
+            "num_neurons": self.num_neurons,
+            "num_inputs": self.num_inputs,
+            "taus": list(self.taus),
+            "biases": list(self.biases),
+            "weights": [list(r) for r in self.weights],
+            "input_weights": [list(r) for r in self.input_weights],
+            "output_weights": [list(r) for r in self.output_weights],
+            "basal_metabolism_scale": self.basal_metabolism_scale,
+            "plasticity_enabled": self.plasticity_enabled,
+            "learning_rate": self.learning_rate,
+            "hebbian_coeff": self.hebbian_coeff,
+            "oja_decay": self.oja_decay,
+            "homeostatic_mod_gain": self.homeostatic_mod_gain,
+            "memory_decay": self.memory_decay,
+            "adaptation_rate": self.adaptation_rate,
+            "neuromod_gain": self.neuromod_gain,
+            "exploration_drive_bias": self.exploration_drive_bias,
+            "body_width": self.body_width,
+            "appendage_type": self.appendage_type,
+            "predation_trait": self.predation_trait,
+            "desiccation_resistance": self.desiccation_resistance,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> Genome:
+        """Deserialize genome from dictionary."""
+        return cls(
+            num_segments=int(data["num_segments"]),  # type: ignore[arg-type]
+            segment_length=float(data["segment_length"]),  # type: ignore[arg-type]
+            muscle_strength=float(data["muscle_strength"]),  # type: ignore[arg-type]
+            chemotaxis_sensitivity=float(data["chemotaxis_sensitivity"]),  # type: ignore[arg-type]
+            thermo_sensitivity=float(data["thermo_sensitivity"]),  # type: ignore[arg-type]
+            contact_sensitivity=float(data["contact_sensitivity"]),  # type: ignore[arg-type]
+            num_neurons=int(data["num_neurons"]),  # type: ignore[arg-type]
+            num_inputs=int(data["num_inputs"]),  # type: ignore[arg-type]
+            taus=[float(x) for x in data["taus"]],  # type: ignore[union-attr]
+            biases=[float(x) for x in data["biases"]],  # type: ignore[union-attr]
+            weights=[[float(x) for x in r] for r in data["weights"]],  # type: ignore[union-attr]
+            input_weights=[[float(x) for x in r] for r in data["input_weights"]],  # type: ignore[union-attr]
+            output_weights=[[float(x) for x in r] for r in data["output_weights"]],  # type: ignore[union-attr]
+            basal_metabolism_scale=float(data.get("basal_metabolism_scale", 1.0)),  # type: ignore[arg-type]
+            plasticity_enabled=bool(data.get("plasticity_enabled", False)),
+            learning_rate=float(data.get("learning_rate", 0.05)),  # type: ignore[arg-type]
+            hebbian_coeff=float(data.get("hebbian_coeff", 0.6)),  # type: ignore[arg-type]
+            oja_decay=float(data.get("oja_decay", 0.1)),  # type: ignore[arg-type]
+            homeostatic_mod_gain=float(data.get("homeostatic_mod_gain", 1.0)),  # type: ignore[arg-type]
+            memory_decay=float(data.get("memory_decay", 0.90)),  # type: ignore[arg-type]
+            adaptation_rate=float(data.get("adaptation_rate", 0.25)),  # type: ignore[arg-type]
+            neuromod_gain=float(data.get("neuromod_gain", 0.8)),  # type: ignore[arg-type]
+            exploration_drive_bias=float(data.get("exploration_drive_bias", 0.5)),  # type: ignore[arg-type]
+            body_width=float(data.get("body_width", 0.25)),  # type: ignore[arg-type]
+            appendage_type=str(data.get("appendage_type", "none")),
+            predation_trait=float(data.get("predation_trait", 0.0)),  # type: ignore[arg-type]
+            desiccation_resistance=float(data.get("desiccation_resistance", 0.2)),  # type: ignore[arg-type]
+        )
 
     def morphological_complexity(self) -> float:
         """Estimate structural complexity from segments, appendages, and specialized traits."""
