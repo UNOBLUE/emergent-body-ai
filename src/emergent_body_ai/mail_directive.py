@@ -83,17 +83,17 @@ def parse_directive_text(
         strategy = "adaptive"
 
     nutrients_delta = 0
-    if "栄養増" in body or "エサ増" in body or "more food" in lower:
+    if re.search(r"(?:栄養|餌|エサ|えさ).{0,6}(?:増|多)", body) or "more food" in lower:
         nutrients_delta += 4
-    elif "栄養減" in body or "エサ減" in body or "less food" in lower:
+    elif re.search(r"(?:栄養|餌|エサ|えさ).{0,6}(?:減|少)", body) or "less food" in lower:
         nutrients_delta -= 3
 
     desiccation_delta = 0.0
     friction_delta = 0.0
-    if "乾燥強" in body or "陸上" in body or "drier" in lower:
+    if re.search(r"乾燥.{0,4}強", body) or "陸上" in body or "drier" in lower:
         desiccation_delta += 0.002
         friction_delta += 0.15
-    elif "乾燥弱" in body or "海洋" in body or "wetter" in lower:
+    elif re.search(r"乾燥.{0,4}弱", body) or "海洋" in body or "wetter" in lower:
         desiccation_delta -= 0.002
         friction_delta -= 0.15
 
@@ -206,13 +206,21 @@ def fetch_latest_reply_directive(
                 if from_addr.lower() not in allowed:
                     continue
                 subject = _decode_mime_header(msg.get("Subject"))
-                # Only treat Re: replies or explicit directive subjects as user instructions
-                if "re:" not in subject.lower() and "指示" not in subject:
+                in_reply_to = (msg.get("In-Reply-To") or "").strip()
+                # Treat Re:/In-Reply-To replies or explicit directive subjects as user instructions
+                if (
+                    "re:" not in subject.lower()
+                    and "re：" not in subject.lower()
+                    and "指示" not in subject
+                    and not in_reply_to
+                ):
                     continue
                 body = _extract_plain_text(msg)
                 directive = parse_directive_text(body, source="email", message_id=msg_id or None)
                 if not directive.is_empty():
+                    print(f"[mail_directive] Parsed email directive: event={directive.event}, nutrients_delta={directive.nutrients_delta}")
                     return directive
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        print(f"[mail_directive] IMAP check failed: {type(exc).__name__}")
         return None
     return None
