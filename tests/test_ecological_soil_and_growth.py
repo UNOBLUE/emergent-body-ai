@@ -11,7 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
 from emergent_body_ai.body import SegmentedBody
-from emergent_body_ai.diversity import resolve_predation
+from emergent_body_ai.diversity import plant_forage_efficiency, resolve_predation
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig, NutrientSource, Obstacle
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
@@ -177,6 +177,15 @@ def test_allometric_metabolic_and_genetic_lifespan_scaling() -> None:
     assert math.isclose(restored.lifespan_scale, 1.6, abs_tol=1e-6)
     assert math.isclose(restored.reproductive_investment, g.reproductive_investment, abs_tol=1e-6)
     assert math.isclose(restored.mutation_rate_modifier, g.mutation_rate_modifier, abs_tol=1e-6)
+
+
+def test_trophic_tradeoff_between_predation_and_foraging() -> None:
+    herbivore_eff = plant_forage_efficiency(0.0)
+    omnivore_eff = plant_forage_efficiency(0.4)
+    carnivore_eff = plant_forage_efficiency(1.0)
+    assert math.isclose(herbivore_eff, 1.0, abs_tol=1e-6)
+    assert 0.5 < omnivore_eff < herbivore_eff
+    assert math.isclose(carnivore_eff, 0.15, abs_tol=1e-6)
 
 
 def test_remote_sensors_and_spatial_biomes() -> None:

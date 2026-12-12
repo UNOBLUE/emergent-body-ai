@@ -7,6 +7,7 @@ import random
 from typing import Sequence
 
 from emergent_body_ai.body import SegmentedBody
+from emergent_body_ai.diversity import plant_forage_efficiency
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.nervous_system import CTRNN
@@ -49,6 +50,7 @@ def _step_agent(
     state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=phys_cfg)
 
     foraged = env.forage(body.x, body.y, reach=1.3)
+    foraged *= plant_forage_efficiency(genome.predation_trait)
     if foraged > 0.0:
         state.consume_nutrient(foraged, config=phys_cfg)
     new_recent_forage = 0.85 * recent_forage + (0.15 if foraged > 0.0 else 0.0)

@@ -92,6 +92,15 @@ class MAPElitesArchive:
         return archive
 
 
+def plant_forage_efficiency(predation_trait: float) -> float:
+    """Return digestive efficiency for plant/nutrient patches based on predation specialization.
+
+    Herbivores (predation_trait ~ 0) absorb 100%; specialized carnivores (predation_trait ~ 1)
+    absorb only 15%, creating a natural trophic trade-off between grazing and hunting.
+    """
+    return max(0.15, min(1.0, 1.0 - 0.85 * max(0.0, predation_trait)))
+
+
 def resolve_predation(
     predator_size: float,
     predator_trait: float,
