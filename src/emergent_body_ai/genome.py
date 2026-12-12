@@ -13,6 +13,12 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 APPENDAGE_TYPES: tuple[str, ...] = ("none", "fin", "limb", "bristle")
+APPENDAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "none": ("bristle", "fin"),
+    "bristle": ("none", "fin", "limb"),
+    "fin": ("none", "bristle", "limb"),
+    "limb": ("fin", "bristle"),
+}
 
 
 @dataclass
@@ -49,6 +55,9 @@ class Genome:
     tail_propulsion_ratio: float = 0.2
     limb_articulation: float = 0.2
     metamorphosis_shift: float = 0.0
+    appendage_development: float = 0.0
+    head_specialization: float = 0.2
+    trunk_specialization: float = 0.2
 
     @classmethod
     def random(
@@ -206,8 +215,24 @@ class Genome:
             child.tail_propulsion_ratio = maybe_pert(child.tail_propulsion_ratio, 0.0, 1.0, 0.08)
             child.limb_articulation = maybe_pert(child.limb_articulation, 0.0, 1.0, 0.08)
             child.metamorphosis_shift = maybe_pert(child.metamorphosis_shift, -0.5, 0.5, 0.06)
-            if rng.random() < mutation_rate * 0.25:
-                child.appendage_type = rng.choice(APPENDAGE_TYPES)
+            child.head_specialization = maybe_pert(child.head_specialization, 0.0, 1.0, 0.07)
+            child.trunk_specialization = maybe_pert(child.trunk_specialization, 0.0, 1.0, 0.07)
+            child.appendage_development = maybe_pert(child.appendage_development, 0.0, 1.0, 0.08)
+
+            # Gradual appendage emergence, regression, and phylogenetic transition
+            if child.appendage_type == "none":
+                if child.appendage_development >= 0.25 or rng.random() < mutation_rate * 0.18:
+                    child.appendage_type = rng.choice(APPENDAGE_TRANSITIONS["none"])
+                    child.appendage_development = max(0.18, min(0.35, child.appendage_development))
+            else:
+                if child.appendage_development < 0.08:
+                    child.appendage_type = "none"
+                    child.appendage_development = 0.0
+                elif rng.random() < mutation_rate * 0.15:
+                    neighbors = APPENDAGE_TRANSITIONS.get(child.appendage_type, ("none",))
+                    next_type = rng.choice(neighbors)
+                    child.appendage_type = next_type
+                    child.appendage_development = 0.0 if next_type == "none" else min(child.appendage_development, 0.35)
 
         if mutate_neural_structure:
             # Gradual synapse pruning or weak reconnection (never abrupt)
@@ -284,6 +309,9 @@ class Genome:
             "tail_propulsion_ratio": self.tail_propulsion_ratio,
             "limb_articulation": self.limb_articulation,
             "metamorphosis_shift": self.metamorphosis_shift,
+            "appendage_development": self.appendage_development,
+            "head_specialization": self.head_specialization,
+            "trunk_specialization": self.trunk_specialization,
         }
 
     @classmethod
@@ -320,21 +348,28 @@ class Genome:
             tail_propulsion_ratio=float(data.get("tail_propulsion_ratio", 0.2)),  # type: ignore[arg-type]
             limb_articulation=float(data.get("limb_articulation", 0.2)),  # type: ignore[arg-type]
             metamorphosis_shift=float(data.get("metamorphosis_shift", 0.0)),  # type: ignore[arg-type]
+            appendage_development=float(
+                data.get("appendage_development", 0.0 if str(data.get("appendage_type", "none")) == "none" else 0.6)  # type: ignore[arg-type]
+            ),
+            head_specialization=float(data.get("head_specialization", 0.2)),  # type: ignore[arg-type]
+            trunk_specialization=float(data.get("trunk_specialization", 0.2)),  # type: ignore[arg-type]
         )
 
     def morphological_complexity(self) -> float:
-        """Estimate structural complexity from segments, appendages, and specialized traits."""
-        app_bonus = 0.0 if self.appendage_type == "none" else 1.0
+        """Estimate structural complexity from segments, appendages, and tagmosis."""
+        app_bonus = 0.0 if self.appendage_type == "none" else (0.4 + 0.6 * self.appendage_development)
+        tagmosis_bonus = 0.4 * (self.head_specialization + self.trunk_specialization + self.tail_propulsion_ratio)
         return (
             (self.num_segments - 3) * 0.5
             + app_bonus
+            + tagmosis_bonus
             + self.body_width * 1.5
             + self.predation_trait * 0.8
             + self.desiccation_resistance * 0.8
         )
 
     def metabolic_cost_multiplier(self) -> float:
-        """Compute basal metabolism multiplier reflecting body, brain, and appendage costs."""
+        """Compute basal metabolism multiplier reflecting body, brain, tagmosis, and appendage costs."""
         appendage_costs = {
             "none": 0.0,
             "bristle": 0.04,
@@ -343,8 +378,14 @@ class Genome:
         }
         size_cost = 0.08 * max(0, self.num_segments - 4) + 0.35 * max(0.0, self.body_width - 0.25)
         brain_cost = 0.03 * max(0, self.num_neurons - 6)
-        app_cost = appendage_costs.get(self.appendage_type, 0.0)
-        trait_cost = 0.12 * self.predation_trait + 0.08 * self.desiccation_resistance
+        dev = 1.0 if self.appendage_type == "none" else min(1.0, max(0.2, self.appendage_development))
+        app_cost = appendage_costs.get(self.appendage_type, 0.0) * dev
+        trait_cost = (
+            0.12 * self.predation_trait
+            + 0.08 * self.desiccation_resistance
+            + 0.05 * self.head_specialization
+            + 0.04 * self.trunk_specialization
+        )
         return max(0.5, self.basal_metabolism_scale * (1.0 + size_cost + brain_cost + app_cost + trait_cost))
 
     def to_vector(self) -> list[float]:

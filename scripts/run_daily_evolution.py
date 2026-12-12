@@ -95,8 +95,11 @@ def _build_organism(
             segment_length=genome.segment_length,
             body_width=genome.body_width,
             appendage_type=genome.appendage_type,
+            appendage_development=genome.appendage_development,
             tail_propulsion_ratio=genome.tail_propulsion_ratio,
             limb_articulation=genome.limb_articulation,
+            head_specialization=genome.head_specialization,
+            trunk_specialization=genome.trunk_specialization,
             growth_scale=state.maturity(PhysiologyConfig()),
         ),
         brain=CTRNN(
@@ -357,7 +360,7 @@ def run_daily_cycle(
                     optimal_energy=phys_cfg.optimal_energy,
                     optimal_temp=phys_cfg.optimal_temp,
                     optimal_integrity=phys_cfg.optimal_integrity,
-                    max_energy=phys_cfg.max_energy,
+                    max_energy=phys_cfg.max_energy + 0.25 * org.genome.trunk_specialization,
                     basal_metabolism=phys_cfg.basal_metabolism * morph_mult,
                     max_age=phys_cfg.max_age,
                     reproduction_energy_threshold=phys_cfg.reproduction_energy_threshold,
@@ -441,11 +444,11 @@ def run_daily_cycle(
                         continue
                     if math.hypot(pred.body.x - prey.body.x, pred.body.y - prey.body.y) <= 1.1:
                         if resolve_predation(
-                            pred.body.effective_size,
+                            pred.body.effective_size * (1.0 + 0.20 * pred.genome.head_specialization),
                             pred.genome.predation_trait,
                             pred.state,
                             prey.body.effective_size,
-                            prey.genome.desiccation_resistance,
+                            min(1.0, prey.genome.desiccation_resistance + 0.20 * prey.genome.trunk_specialization),
                             prey.state,
                             phys_cfg,
                         ) > 0.0:
