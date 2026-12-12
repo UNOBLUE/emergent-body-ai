@@ -22,6 +22,7 @@ from emergent_body_ai.cognitive_eval import (
     evaluate_goal_conflict,
     evaluate_reversal_learning,
 )
+from emergent_body_ai.controller import EnvironmentParameters, advise_macro_event
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.nervous_system import CTRNN
 from emergent_body_ai.physiology import HomeostaticState
@@ -151,3 +152,63 @@ def test_daily_cycle_persists_plasticity_and_logs_cognitive_metrics(tmp_path: Pa
     assert "goal_conflict_score" in s2
     assert res1["summary"]["day"] == 1  # type: ignore[index]
     assert s2["day"] == 2
+    assert "event_advice" in s2
+
+
+def test_advise_macro_event_recommends_appropriately() -> None:
+    # 1. Healthy state -> hold
+    hold = advise_macro_event(
+        stagnation_streak=0,
+        env_params=EnvironmentParameters(active_event="none"),
+        population=45,
+        genetic_diversity=0.65,
+        map_elites_coverage=0.80,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.02,
+        goal_conflict_score=0.75,
+    )
+    assert hold.action == "hold"
+    assert hold.event is None
+
+    # 2. Low reversal learning advantage -> climate_oscillation
+    climate = advise_macro_event(
+        stagnation_streak=1,
+        env_params=EnvironmentParameters(active_event="cambrian_explosion"),
+        population=45,
+        genetic_diversity=0.30,
+        map_elites_coverage=0.80,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.0007,
+        goal_conflict_score=0.75,
+    )
+    assert climate.action == "trigger"
+    assert climate.event == "climate_oscillation"
+    assert climate.command == "気候変動"
+
+    # 3. Low population -> oxygen_surge
+    rescue = advise_macro_event(
+        stagnation_streak=0,
+        env_params=EnvironmentParameters(active_event="none"),
+        population=8,
+        genetic_diversity=0.50,
+        map_elites_coverage=0.60,
+        unseen_survival_rate=0.5,
+        reversal_learning_advantage=0.01,
+        goal_conflict_score=0.40,
+    )
+    assert rescue.action == "trigger"
+    assert rescue.event == "oxygen_surge"
+
+    # 4. Marine maturity -> tidal_shallows
+    tidal = advise_macro_event(
+        stagnation_streak=2,
+        env_params=EnvironmentParameters(active_event="none", gravity=0.08),
+        population=45,
+        genetic_diversity=0.55,
+        map_elites_coverage=0.75,
+        unseen_survival_rate=0.95,
+        reversal_learning_advantage=0.02,
+        goal_conflict_score=0.75,
+    )
+    assert tidal.action == "trigger"
+    assert tidal.event == "tidal_shallows"

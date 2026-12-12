@@ -27,8 +27,8 @@ from emergent_body_ai.cognitive_eval import evaluate_cognitive_suite
 from emergent_body_ai.controller import (
     EnvironmentController,
     EnvironmentParameters,
+    advise_macro_event,
     compute_control_reward,
-    recommend_macro_event,
 )
 from emergent_body_ai.diversity import MAPElitesArchive, resolve_predation
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
@@ -661,8 +661,19 @@ def run_daily_cycle(
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
     }
-    recommended_event = recommend_macro_event(cp.stagnation_streak, cp.env_params, rng)
+    event_advice = advise_macro_event(
+        stagnation_streak=cp.stagnation_streak,
+        env_params=cp.env_params,
+        population=len(organisms),
+        genetic_diversity=float(summary["genetic_diversity"]),  # type: ignore[arg-type]
+        map_elites_coverage=float(summary["map_elites_coverage"]),  # type: ignore[arg-type]
+        unseen_survival_rate=float(unseen["unseen_survival_rate"]),
+        reversal_learning_advantage=float(cognitive["reversal_learning_advantage"]),
+        goal_conflict_score=float(cognitive["goal_conflict_score"]),
+    )
+    recommended_event = event_advice.event
     summary["recommended_event"] = recommended_event
+    summary["event_advice"] = event_advice.to_dict()
     cp.history.append(summary)
     save_checkpoint(checkpoint_path, cp)
 
@@ -679,6 +690,7 @@ def run_daily_cycle(
         "summary": summary,
         "prev_summary": prev_summary,
         "recommended_event": recommended_event,
+        "event_advice": event_advice.to_dict(),
         "history": list(cp.history),
         "env_params": cp.env_params.to_dict(),
         "svg": svg,
@@ -706,6 +718,11 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
     ep: dict[str, object] = result["env_params"]  # type: ignore[assignment]
     rec_event: str | None = result.get("recommended_event")  # type: ignore[assignment]
 
+    advice: dict[str, object] = result.get("event_advice") or s.get("event_advice") or {}  # type: ignore[assignment]
+    action = str(advice.get("action", "hold"))
+    command = str(advice.get("command", "そのまま放置（返信不要）"))
+    reason = str(advice.get("reason", ""))
+
     event_labels = {
         "cambrian_explosion": "カンブリア爆発 (`cambrian_explosion`)",
         "snowball_earth": "スノーボールアース (`snowball_earth`)",
@@ -715,13 +732,23 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         "tidal_shallows": "潮汐・干潟の形成 (`tidal_shallows`)",
         "terrestrial_bloom": "植物の上陸・陸上繁栄 (`terrestrial_bloom`)",
     }
-    approval_block = ""
-    if rec_event is not None:
-        label = event_labels.get(rec_event, rec_event)
+    if action == "trigger":
+        label = event_labels.get(str(rec_event), str(rec_event))
         approval_block = (
-            f"\n> **【許可依頼】進化の停滞が {s['stagnation_streak']} エポック連続しています。**\n"
-            f"> 生物史イベント **{label}** の発動を提案します（自動発動は行いません）。\n"
-            f"> 許可する場合は、このメールにイベント名（例: `カンブリア爆発` / `スノーボールアース` / `隕石衝突`）を返信してください。\n\n"
+            f"\n> **【推奨アクション：生物史イベント発動】 {label}**\n"
+            f"> **判断理由**: {reason}\n"
+            f"> **実行方法**: 適用する場合は、このメールに `{command}` と返信してください（自動発動は行いません）。\n\n"
+        )
+    elif action == "clear":
+        approval_block = (
+            f"\n> **【推奨アクション：現行イベント解除】 `{command}`**\n"
+            f"> **判断理由**: {reason}\n"
+            f"> **実行方法**: 解除する場合は、このメールに `イベント解除` と返信してください。\n\n"
+        )
+    else:
+        approval_block = (
+            f"\n> **【推奨アクション：そのまま放置（現行維持）】**\n"
+            f"> **判断理由**: {reason}\n\n"
         )
 
     return (
