@@ -66,16 +66,47 @@ class Environment2D:
     obstacles: list[Obstacle] = field(default_factory=list)
 
     def spawn_nutrients(self, rng: random.Random, count: int | None = None) -> None:
-        """Populate nutrient patches up to max_nutrients."""
+        """Populate nutrient patches up to max_nutrients, preserving per-zone balance when spatial_biomes=True."""
         target = self.config.max_nutrients if count is None else count
-        while len(self.nutrients) < target:
-            self.nutrients.append(
-                NutrientSource(
-                    x=rng.uniform(1.0, self.config.width - 1.0),
-                    y=rng.uniform(1.0, self.config.height - 1.0),
-                    amount=self.config.nutrient_energy,
+        if not self.config.spatial_biomes:
+            while len(self.nutrients) < target:
+                self.nutrients.append(
+                    NutrientSource(
+                        x=rng.uniform(1.0, self.config.width - 1.0),
+                        y=rng.uniform(1.0, self.config.height - 1.0),
+                        amount=self.config.nutrient_energy,
+                    )
                 )
-            )
+            return
+
+        # Per-zone carrying quotas so uneaten terrestrial patches never starve marine organisms
+        w = self.config.width
+        h = self.config.height
+        marine_cap = max(1, int(round(target * 0.45)))
+        shallows_cap = max(1, int(round(target * 0.25)))
+        terrestrial_cap = max(1, target - marine_cap - shallows_cap)
+
+        zone_bounds = {
+            "marine": (1.0, max(1.5, 0.42 * w - 0.2), marine_cap),
+            "shallows": (0.42 * w + 0.2, max(0.42 * w + 0.5, 0.68 * w - 0.2), shallows_cap),
+            "terrestrial": (0.68 * w + 0.2, max(0.68 * w + 0.5, w - 1.0), terrestrial_cap),
+        }
+        counts = {"marine": 0, "shallows": 0, "terrestrial": 0}
+        for n in self.nutrients:
+            z = self.zone_at(n.x, n.y)
+            if z in counts:
+                counts[z] += 1
+
+        for z_name, (x_low, x_high, z_cap) in zone_bounds.items():
+            while counts[z_name] < z_cap and len(self.nutrients) < target:
+                self.nutrients.append(
+                    NutrientSource(
+                        x=rng.uniform(x_low, x_high),
+                        y=rng.uniform(1.0, h - 1.0),
+                        amount=self.config.nutrient_energy,
+                    )
+                )
+                counts[z_name] += 1
 
     def clamp_position(self, x: float, y: float) -> tuple[float, float]:
         """Keep coordinates inside arena bounds."""

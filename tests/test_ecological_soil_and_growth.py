@@ -138,6 +138,22 @@ def test_gradual_appendage_transition_and_tagmosis() -> None:
     assert tail_len > head_len
 
 
+def test_zone_nutrient_cycling_prevents_marine_starvation() -> None:
+    rng = random.Random(77)
+    cfg = EnvironmentConfig(width=80.0, height=50.0, max_nutrients=40, spatial_biomes=True)
+    env = Environment2D(config=cfg)
+    # Pre-fill terrestrial zone with uneaten nutrients
+    for _ in range(15):
+        env.nutrients.append(NutrientSource(x=rng.uniform(60.0, 78.0), y=rng.uniform(2.0, 48.0), amount=0.45))
+
+    env.spawn_nutrients(rng)
+    marine_cnt = sum(1 for n in env.nutrients if env.zone_at(n.x, n.y) == "marine")
+    shallows_cnt = sum(1 for n in env.nutrients if env.zone_at(n.x, n.y) == "shallows")
+    assert marine_cnt >= 16
+    assert shallows_cnt >= 7
+    assert len(env.nutrients) <= 40
+
+
 def test_remote_sensors_and_spatial_biomes() -> None:
     cfg = EnvironmentConfig(width=40.0, height=30.0, spatial_biomes=True)
     env = Environment2D(config=cfg)
