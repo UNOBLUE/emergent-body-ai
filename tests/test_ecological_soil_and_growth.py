@@ -66,14 +66,27 @@ def test_somatic_growth_and_biome_appendage_physics() -> None:
     assert abs(dx_fin_water) > abs(dx_limb_water)
 
     fin_land = SegmentedBody(x=0.0, y=0.0, appendage_type="fin", tail_propulsion_ratio=0.9)
+    none_land = SegmentedBody(x=0.0, y=0.0, appendage_type="none")
     limb_land = SegmentedBody(x=0.0, y=0.0, appendage_type="limb", limb_articulation=0.9)
-    dx_fin_land, _, _ = fin_land.step_physics(
+    dx_fin_land, _, cost_fin_land = fin_land.step_physics(
         [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.20, ground_friction=0.72, gravity=0.80, appendage_drive=(0.8, 0.8)
+    )
+    dx_none_land, _, cost_none_land = none_land.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.20, ground_friction=0.72, gravity=0.80
     )
     dx_limb_land, _, _ = limb_land.step_physics(
         [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.20, ground_friction=0.72, gravity=0.80, appendage_drive=(0.8, 0.8)
     )
-    assert abs(dx_limb_land) > abs(dx_fin_land)
+    assert abs(dx_limb_land) > abs(dx_fin_land) * 3.0
+    assert abs(dx_limb_land) > abs(dx_none_land) * 5.0
+    assert cost_none_land > 0.0 and cost_fin_land > 0.0
+
+    # Limbless body should be much slower on land than in water
+    none_water = SegmentedBody(x=0.0, y=0.0, appendage_type="none")
+    dx_none_water, _, _ = none_water.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.85, ground_friction=0.02, gravity=0.05
+    )
+    assert abs(dx_none_water) > abs(dx_none_land) * 4.0
 
 
 def test_remote_sensors_and_spatial_biomes() -> None:

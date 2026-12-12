@@ -9,7 +9,7 @@ import os
 import random
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -200,13 +200,15 @@ def run_daily_cycle(
     cp = load_checkpoint(checkpoint_path)
     if cp is None:
         cp = EvolutionCheckpoint()
+    if cp.day_count == 0 and not cp.organisms:
+        cp.env_params = replace(cp.env_params, max_nutrients=max(cp.env_params.max_nutrients, 60))
 
     rng = random.Random(seed_base + cp.day_count)
     env_cfg = cp.env_params.apply_to_config(
         EnvironmentConfig(
-            width=40.0,
-            height=30.0,
-            max_nutrients=24,
+            width=80.0,
+            height=50.0,
+            max_nutrients=60,
             nutrient_energy=0.45,
             spatial_biomes=True,
         )
@@ -264,7 +266,7 @@ def run_daily_cycle(
                     cp.next_agent_id,
                     cp.next_agent_id,
                     g,
-                    rng.uniform(3.0, env_cfg.width - 3.0),
+                    rng.uniform(3.0, env_cfg.width * 0.36),
                     rng.uniform(3.0, env_cfg.height - 3.0),
                     rng.uniform(0.0, 6.283185307),
                     HomeostaticState(),

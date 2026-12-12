@@ -106,7 +106,7 @@ class BodySensors:
         genome: Genome,
         neighbors: Sequence[tuple[float, float, float]],
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
-        vision_range: float = 12.0,
+        vision_range: float = 18.0,
     ) -> list[float]:
         """Return 13-dimensional sensory vector adding remote vision/lateral-line cues.
 

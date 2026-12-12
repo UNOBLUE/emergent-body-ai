@@ -82,7 +82,7 @@ class SegmentedBody:
             undulation_sum += abs(new_angle - prev_angle)
             angle_sum += new_angle
 
-        # Anisotropic drag propulsion + biome-dependent appendage physics
+        # Realistic fluid vs terrestrial propulsion physics
         safe_visc = max(0.1, viscosity)
         active_effort = effort / max(1, num_joints)
         undulation_rate = undulation_sum / max(1, num_joints)
@@ -91,33 +91,46 @@ class SegmentedBody:
         app_thrust = 0.5 * (app_l + app_r)
         app_turn = app_l - app_r
 
-        appendage_mult = 1.0
-        appendage_turn_bonus = 0.0
-        if self.appendage_type == "fin":
-            # Fins + tail propulsion excel in viscous water, drag on land
-            tail_bonus = 1.0 + 0.45 * self.tail_propulsion_ratio
-            appendage_mult = 1.35 * tail_bonus * (1.0 - 0.5 * ground_friction) + 0.25 * app_thrust * (1.0 - ground_friction)
-            appendage_turn_bonus = 0.35 * app_turn * (1.0 - 0.5 * ground_friction)
-        elif self.appendage_type == "limb":
-            # Articulated limbs excel under gravity/ground friction, less efficient in deep water
-            limb_bonus = 1.0 + 0.55 * self.limb_articulation
-            appendage_mult = (0.75 + 0.70 * ground_friction) * limb_bonus + 0.40 * app_thrust * max(0.2, ground_friction)
-            appendage_turn_bonus = 0.50 * app_turn * (0.4 + 0.6 * ground_friction)
-        elif self.appendage_type == "bristle":
-            appendage_mult = 1.0 + 0.30 * ground_friction + 0.15 * app_thrust
+        # Fluid propulsion (undulation / fins) requires viscous medium; air (low viscosity) gives poor fluid push
+        fluid_traction = min(1.15, (safe_visc / 0.70) ** 0.7)
+        viscous_drag = 1.0 / (0.65 + 0.45 * safe_visc)
+        fluid_efficiency = fluid_traction * viscous_drag
 
-        gravity_drag = 1.0 / (1.0 + 0.35 * gravity * (1.0 - 0.4 * self.limb_articulation if self.appendage_type == "limb" else 1.0))
+        # Terrestrial contact requires limbs or bristles; limbless/fin bodies bog down under friction & gravity
+        appendage_turn_bonus = 0.0
+        if self.appendage_type == "limb":
+            limb_bonus = 1.0 + 0.60 * self.limb_articulation
+            ground_traction = (0.70 + 1.20 * ground_friction) * limb_bonus
+            # Limbs use ground contact directly rather than fluid viscosity
+            propulsion_mult = max(fluid_efficiency * 0.75, ground_traction) + 0.40 * app_thrust * max(0.2, ground_friction)
+            gravity_drag = 1.0 / (1.0 + 0.35 * gravity * (1.0 - 0.50 * self.limb_articulation))
+            appendage_turn_bonus = 0.50 * app_turn * (0.4 + 0.6 * ground_friction)
+        elif self.appendage_type == "fin":
+            tail_bonus = 1.0 + 0.45 * self.tail_propulsion_ratio
+            land_penalty = 1.0 / (1.0 + 3.5 * ground_friction + 2.5 * gravity)
+            propulsion_mult = fluid_efficiency * (1.35 * tail_bonus + 0.25 * app_thrust) * land_penalty
+            gravity_drag = 1.0
+            appendage_turn_bonus = 0.35 * app_turn * land_penalty
+        elif self.appendage_type == "bristle":
+            land_penalty = 1.0 / (1.0 + 1.6 * ground_friction + 1.4 * gravity)
+            propulsion_mult = (fluid_efficiency * 0.85 + 0.35 * ground_friction) * land_penalty + 0.12 * app_thrust
+            gravity_drag = 1.0
+        else:
+            # Limbless (nematode-like): swims well in water, struggles heavily on dry land under gravity & friction
+            land_penalty = 1.0 / (1.0 + 4.5 * ground_friction + 3.5 * gravity)
+            propulsion_mult = fluid_efficiency * land_penalty
+            gravity_drag = 1.0
+
         scale_power = 0.75 + 0.25 * self.growth_scale
         forward_speed = (
             (undulation_rate * 2.8 + active_effort * 0.25 + app_thrust * 0.20)
             * muscle_strength
             * scale_power
-            * appendage_mult
+            * propulsion_mult
             * gravity_drag
-            / safe_visc
         )
         mean_angle = angle_sum / max(1, num_joints)
-        turn_rate = (mean_angle * 1.4 + appendage_turn_bonus) / safe_visc
+        turn_rate = (mean_angle * 1.4 + appendage_turn_bonus) / max(0.35, safe_visc)
 
         self.heading = (self.heading + turn_rate * dt) % (2.0 * math.pi)
         dx = math.cos(self.heading) * forward_speed * dt * 10.0
@@ -127,7 +140,9 @@ class SegmentedBody:
         step_dist = math.hypot(dx, dy)
         self.total_distance += step_dist
 
-        movement_cost = (0.0012 * (effort / max(1, num_joints)) + 0.002 * step_dist) * (0.7 + 0.3 * self.growth_scale)
+        # Dragging a limbless or finned body on land consumes extra metabolic effort
+        drag_effort_mult = 1.0 + (1.2 * ground_friction if self.appendage_type in ("none", "fin") else 0.2 * ground_friction)
+        movement_cost = (0.0012 * (effort / max(1, num_joints)) * drag_effort_mult + 0.002 * step_dist) * (0.7 + 0.3 * self.growth_scale)
         return dx, dy, movement_cost
 
     def segment_positions(self) -> list[tuple[float, float]]:
