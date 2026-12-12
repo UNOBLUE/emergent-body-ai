@@ -22,6 +22,7 @@ class EnvironmentParameters:
     gravity: float = 0.0
     desiccation_hazard: float = 0.0
     active_event: str = "none"
+    event_stage: int = 1
     mutation_rate_boost: float = 1.0
     metabolic_efficiency_scale: float = 1.0
     environment_volatility: float = 0.0
@@ -70,6 +71,7 @@ class EnvironmentParameters:
             "gravity": self.gravity,
             "desiccation_hazard": self.desiccation_hazard,
             "active_event": self.active_event,
+            "event_stage": self.event_stage,
             "mutation_rate_boost": self.mutation_rate_boost,
             "metabolic_efficiency_scale": self.metabolic_efficiency_scale,
             "environment_volatility": self.environment_volatility,
@@ -89,6 +91,7 @@ class EnvironmentParameters:
             gravity=float(data.get("gravity", 0.0)),  # type: ignore[arg-type]
             desiccation_hazard=float(data.get("desiccation_hazard", 0.0)),  # type: ignore[arg-type]
             active_event=str(data.get("active_event", "none")),
+            event_stage=min(3, max(1, int(data.get("event_stage", 1)))),  # type: ignore[arg-type]
             mutation_rate_boost=float(data.get("mutation_rate_boost", 1.0)),  # type: ignore[arg-type]
             metabolic_efficiency_scale=float(data.get("metabolic_efficiency_scale", 1.0)),  # type: ignore[arg-type]
             environment_volatility=float(data.get("environment_volatility", 0.0)),  # type: ignore[arg-type]
@@ -108,120 +111,128 @@ MACRO_EVENTS: tuple[str, ...] = (
 )
 
 
-def apply_macro_event(params: EnvironmentParameters, event_name: str) -> EnvironmentParameters:
-    """Apply a biological-history macro-evolutionary event to environment parameters."""
+def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int = 1) -> EnvironmentParameters:
+    """Apply a biological-history macro-evolutionary event (stage 1..3) to environment parameters."""
+    st = min(3, max(1, int(stage)))
     if event_name == "cambrian_explosion":
         return EnvironmentParameters(
             base_temp=0.52,
-            temp_gradient_x=0.022,
-            max_nutrients=22,
-            nutrient_energy=0.50,
+            temp_gradient_x=0.018 + 0.002 * (st - 1),
+            max_nutrients=min(100, max(22 + 12 * (st - 1), params.max_nutrients + 6 * st)),
+            nutrient_energy=min(0.70, 0.50 + 0.06 * (st - 1)),
             viscosity=params.viscosity,
             ground_friction=params.ground_friction,
             gravity=params.gravity,
             desiccation_hazard=min(0.002, params.desiccation_hazard),
             active_event="cambrian_explosion",
-            mutation_rate_boost=1.6,
+            event_stage=st,
+            mutation_rate_boost=1.6 + 0.4 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=65,
+            max_population=min(100, 65 + 15 * (st - 1)),
         )
     if event_name == "snowball_earth":
         return EnvironmentParameters(
-            base_temp=0.24,
-            temp_gradient_x=0.032,
-            max_nutrients=max(12, params.max_nutrients - 2),
+            base_temp=max(0.15, 0.24 - 0.04 * (st - 1)),
+            temp_gradient_x=0.020 + 0.003 * (st - 1),
+            max_nutrients=max(16, params.max_nutrients - 4 * st),
             nutrient_energy=params.nutrient_energy,
-            viscosity=min(0.95, params.viscosity + 0.10),
+            viscosity=min(0.95, params.viscosity + 0.05 * st),
             ground_friction=params.ground_friction,
             gravity=params.gravity,
             desiccation_hazard=params.desiccation_hazard,
             active_event="snowball_earth",
-            mutation_rate_boost=1.25,
+            event_stage=st,
+            mutation_rate_boost=1.25 + 0.15 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=28,
+            max_population=max(18, 32 - 4 * (st - 1)),
         )
     if event_name == "meteor_impact":
         return EnvironmentParameters(
-            base_temp=0.35,
-            temp_gradient_x=-0.028,
-            max_nutrients=10,
+            base_temp=max(0.18, 0.35 - 0.05 * (st - 1)),
+            temp_gradient_x=-0.020 - 0.002 * (st - 1),
+            max_nutrients=max(10, params.max_nutrients - 6 * st),
             nutrient_energy=0.38,
             viscosity=params.viscosity,
-            ground_friction=min(0.75, params.ground_friction + 0.15),
+            ground_friction=min(0.80, params.ground_friction + 0.10 * st),
             gravity=params.gravity,
-            desiccation_hazard=min(0.005, params.desiccation_hazard + 0.002),
+            desiccation_hazard=min(0.006, params.desiccation_hazard + 0.0015 * st),
             active_event="meteor_impact",
-            mutation_rate_boost=1.5,
-            obstacle_count=max(2, params.obstacle_count),
-            max_population=20,
+            event_stage=st,
+            mutation_rate_boost=1.5 + 0.25 * (st - 1),
+            obstacle_count=max(2 * st, params.obstacle_count),
+            max_population=max(14, 20 - 2 * (st - 1)),
         )
     if event_name == "oxygen_surge":
         return EnvironmentParameters(
             base_temp=0.52,
             temp_gradient_x=params.temp_gradient_x,
-            max_nutrients=max(16, params.max_nutrients),
-            nutrient_energy=0.60,
+            max_nutrients=min(100, max(48 + 12 * (st - 1), params.max_nutrients + 6)),
+            nutrient_energy=min(0.75, 0.60 + 0.06 * (st - 1)),
             viscosity=params.viscosity,
             ground_friction=params.ground_friction,
             gravity=params.gravity,
             desiccation_hazard=params.desiccation_hazard,
             active_event="oxygen_surge",
-            mutation_rate_boost=1.25,
-            metabolic_efficiency_scale=0.80,
+            event_stage=st,
+            mutation_rate_boost=1.25 + 0.15 * (st - 1),
+            metabolic_efficiency_scale=max(0.55, round(0.80 - 0.10 * (st - 1), 2)),
             environment_volatility=0.0,
             obstacle_count=params.obstacle_count,
-            max_population=55,
+            max_population=min(100, 65 + 15 * (st - 1)),
         )
     if event_name == "climate_oscillation":
         return EnvironmentParameters(
             base_temp=0.50,
-            temp_gradient_x=0.028,
-            max_nutrients=max(12, params.max_nutrients),
+            temp_gradient_x=0.018 + 0.003 * (st - 1),
+            max_nutrients=max(24, params.max_nutrients),
             nutrient_energy=0.45,
             viscosity=params.viscosity,
             ground_friction=params.ground_friction,
             gravity=params.gravity,
             desiccation_hazard=params.desiccation_hazard,
             active_event="climate_oscillation",
-            mutation_rate_boost=1.2,
+            event_stage=st,
+            mutation_rate_boost=1.2 + 0.15 * (st - 1),
             metabolic_efficiency_scale=1.0,
-            environment_volatility=1.0,
+            environment_volatility=1.0 + 0.5 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=42,
+            max_population=min(80, 50 + 5 * (st - 1)),
         )
     if event_name == "tidal_shallows":
         return EnvironmentParameters(
             base_temp=0.52,
             temp_gradient_x=params.temp_gradient_x,
-            max_nutrients=max(14, params.max_nutrients),
-            nutrient_energy=0.45,
-            viscosity=0.50,
-            ground_friction=0.40,
-            gravity=0.35,
-            desiccation_hazard=0.002,
+            max_nutrients=max(32, params.max_nutrients),
+            nutrient_energy=0.48,
+            viscosity=max(0.35, 0.50 - 0.06 * (st - 1)),
+            ground_friction=min(0.60, 0.40 + 0.08 * (st - 1)),
+            gravity=min(0.55, 0.35 + 0.08 * (st - 1)),
+            desiccation_hazard=0.002 + 0.0005 * (st - 1),
             active_event="tidal_shallows",
-            mutation_rate_boost=1.2,
+            event_stage=st,
+            mutation_rate_boost=1.2 + 0.1 * (st - 1),
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
-            obstacle_count=max(3, params.obstacle_count),
-            max_population=45,
+            obstacle_count=max(3 + st, params.obstacle_count),
+            max_population=min(80, 55 + 5 * (st - 1)),
         )
     if event_name == "terrestrial_bloom":
         return EnvironmentParameters(
             base_temp=0.54,
             temp_gradient_x=params.temp_gradient_x,
-            max_nutrients=20,
-            nutrient_energy=0.50,
-            viscosity=0.30,
-            ground_friction=0.70,
-            gravity=0.60,
-            desiccation_hazard=0.0035,
+            max_nutrients=min(100, max(45 + 10 * (st - 1), params.max_nutrients)),
+            nutrient_energy=min(0.65, 0.50 + 0.05 * (st - 1)),
+            viscosity=max(0.20, 0.30 - 0.04 * (st - 1)),
+            ground_friction=min(0.85, 0.70 + 0.06 * (st - 1)),
+            gravity=min(0.85, 0.60 + 0.10 * (st - 1)),
+            desiccation_hazard=0.0035 + 0.0008 * (st - 1),
             active_event="terrestrial_bloom",
-            mutation_rate_boost=1.3,
+            event_stage=st,
+            mutation_rate_boost=1.3 + 0.15 * (st - 1),
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
-            obstacle_count=max(4, params.obstacle_count),
-            max_population=55,
+            obstacle_count=max(4 + st, params.obstacle_count),
+            max_population=min(90, 60 + 10 * (st - 1)),
         )
     return EnvironmentParameters(
         base_temp=0.5,
@@ -233,11 +244,12 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str) -> Environ
         gravity=params.gravity,
         desiccation_hazard=params.desiccation_hazard,
         active_event="none",
+        event_stage=1,
         mutation_rate_boost=1.0,
         metabolic_efficiency_scale=1.0,
         environment_volatility=0.0,
         obstacle_count=params.obstacle_count,
-        max_population=40,
+        max_population=max(40, params.max_population),
     )
 
 
@@ -290,52 +302,54 @@ class EnvironmentController:
                 gravity=max(0.0, round(current.gravity - 0.15, 3)),
                 desiccation_hazard=max(0.0, round(current.desiccation_hazard * 0.5, 4)),
                 active_event=current.active_event if keep_event else "none",
+                event_stage=current.event_stage if keep_event else 1,
                 mutation_rate_boost=current.mutation_rate_boost if keep_event else 1.0,
                 metabolic_efficiency_scale=min(1.0, current.metabolic_efficiency_scale) if keep_event else 1.0,
                 environment_volatility=current.environment_volatility if keep_event else 0.0,
                 obstacle_count=max(0, current.obstacle_count - 3),
-                max_population=min(65, current.max_population + 5),
+                max_population=min(95, current.max_population + 5),
             )
 
         if analysis.regime in ("stagnant", "converged"):
             # Adjust continuous parameters, obstacles, and slightly expand capacity for variants
-            flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.01 else 0.025
+            flipped_grad = -current.temp_gradient_x if abs(current.temp_gradient_x) >= 0.008 else 0.018
             can_shallow = state.epoch >= 20 and state.map_elites_coverage >= 0.45
-            next_obs = 4 if current.obstacle_count == 0 else min(8, current.obstacle_count + 2)
+            next_obs = 4 if current.obstacle_count == 0 else min(10, current.obstacle_count + 2)
             return EnvironmentParameters(
                 base_temp=current.base_temp,
-                temp_gradient_x=round(_clamp(flipped_grad * 1.15, -0.035, 0.035), 4),
-                max_nutrients=max(10, current.max_nutrients - 1),
+                temp_gradient_x=round(_clamp(flipped_grad * 1.10, -0.022, 0.022), 4),
+                max_nutrients=max(24, current.max_nutrients - 1),
                 nutrient_energy=current.nutrient_energy,
                 viscosity=max(0.50, round(current.viscosity - (0.03 if can_shallow else 0.0), 3)),
                 ground_friction=min(0.45, round(current.ground_friction + (0.03 if can_shallow else 0.0), 3)),
                 gravity=min(0.40, round(current.gravity + (0.02 if can_shallow else 0.0), 3)),
                 desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.0002 if can_shallow else 0.0), 5)),
                 active_event=current.active_event,
+                event_stage=current.event_stage,
                 mutation_rate_boost=current.mutation_rate_boost,
                 metabolic_efficiency_scale=current.metabolic_efficiency_scale,
                 environment_volatility=current.environment_volatility,
                 obstacle_count=next_obs,
-                max_population=min(65, current.max_population + 4),
+                max_population=min(95, current.max_population + 4),
             )
 
         # Thriving: adjust carrying capacity dynamically toward nutrient-supported level
         mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
         next_obs = current.obstacle_count
-        if state.spatial_coverage >= 0.75 and current.obstacle_count < 6:
-            next_obs = min(6, current.obstacle_count + 2)
+        if state.spatial_coverage >= 0.75 and current.obstacle_count < 8:
+            next_obs = min(8, current.obstacle_count + 2)
         elif state.mean_drive > 0.18 and current.obstacle_count > 0:
             next_obs = max(0, current.obstacle_count - 1)
-        target_cap = int(_clamp(18 + current.max_nutrients * current.nutrient_energy * 3.0, 22, 65))
+        target_cap = int(_clamp(20 + current.max_nutrients * current.nutrient_energy * 2.2, 25, 95))
         if current.max_population < target_cap:
-            next_cap = min(target_cap, current.max_population + 3)
+            next_cap = min(target_cap, current.max_population + 4)
         elif current.max_population > target_cap:
             next_cap = max(target_cap, current.max_population - 3)
         else:
             next_cap = current.max_population
         return EnvironmentParameters(
             base_temp=current.base_temp,
-            temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.004, 0.004), -0.03, 0.03), 4),
+            temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.003, 0.003), -0.022, 0.022), 4),
             max_nutrients=current.max_nutrients,
             nutrient_energy=current.nutrient_energy,
             viscosity=max(0.45, round(current.viscosity - (0.015 if mature_marine else 0.0), 3)),
@@ -343,6 +357,7 @@ class EnvironmentController:
             gravity=min(0.45, round(current.gravity + (0.012 if mature_marine else 0.0), 3)),
             desiccation_hazard=min(0.0025, round(current.desiccation_hazard + (0.00015 if mature_marine else 0.0), 5)),
             active_event=current.active_event,
+            event_stage=current.event_stage,
             mutation_rate_boost=current.mutation_rate_boost,
             metabolic_efficiency_scale=current.metabolic_efficiency_scale,
             environment_volatility=current.environment_volatility,
@@ -370,6 +385,7 @@ class EnvironmentController:
                 gravity=min(0.3, proposed.gravity),
                 desiccation_hazard=min(0.002, proposed.desiccation_hazard),
                 active_event=proposed.active_event if keep_event else "none",
+                event_stage=proposed.event_stage if keep_event else 1,
                 mutation_rate_boost=proposed.mutation_rate_boost if keep_event else 1.0,
                 metabolic_efficiency_scale=min(1.0, proposed.metabolic_efficiency_scale) if keep_event else 1.0,
                 environment_volatility=proposed.environment_volatility if keep_event else 0.0,
@@ -432,6 +448,27 @@ def advise_macro_event(
                     f"現在の高負荷イベント({env_params.active_event})を解除して回復を優先すべきです。"
                 ),
             )
+        if env_params.active_event == "oxygen_surge":
+            if env_params.event_stage < 3:
+                next_stage = env_params.event_stage + 1
+                return EventRecommendation(
+                    action="intensify",
+                    event="oxygen_surge",
+                    command="さらに変化",
+                    reason=(
+                        f"現在「大酸化」(Stage {env_params.event_stage})が発動中ですが個体数({population})がまだ少ないため、"
+                        f"代謝効率と栄養をさらに強化する「さらに変化」(Stage {next_stage})を推奨します。"
+                    ),
+                )
+            return EventRecommendation(
+                action="hold",
+                event=None,
+                command="そのまま維持（返信不要）",
+                reason=(
+                    f"「大酸化」は最大段階(Stage {env_params.event_stage})で発動中のため、"
+                    "このまま回復を見守ることを推奨します。"
+                ),
+            )
         return EventRecommendation(
             action="trigger",
             event="oxygen_surge",
@@ -442,7 +479,7 @@ def advise_macro_event(
             ),
         )
 
-    # 2. If an event is active and stagnation persists, suggest switching or clearing
+    # 2. If an event is active, consider stage progression ("further change"), switching, or clearing
     if env_params.active_event != "none":
         if env_params.active_event == "cambrian_explosion" and reversal_learning_advantage < 0.005 and stagnation_streak >= 1:
             return EventRecommendation(
@@ -454,13 +491,24 @@ def advise_macro_event(
                     "環境変動を与えて生涯学習の活用を促す「気候変動」への切り替えを推奨します。"
                 ),
             )
+        if stagnation_streak >= 1 and env_params.event_stage < 3:
+            next_stage = env_params.event_stage + 1
+            return EventRecommendation(
+                action="intensify",
+                event=env_params.active_event,
+                command="さらに変化",
+                reason=(
+                    f"イベント({env_params.active_event} / Stage {env_params.event_stage})で停滞({stagnation_streak})が見られるため、"
+                    f"効果を一段階強める「さらに変化」(Stage {next_stage})を推奨します。"
+                ),
+            )
         if stagnation_streak >= 2:
             return EventRecommendation(
                 action="clear",
                 event=None,
                 command="イベント解除",
                 reason=(
-                    f"イベント({env_params.active_event})継続中に停滞が{stagnation_streak}エポック続いているため、"
+                    f"イベント({env_params.active_event} / Stage {env_params.event_stage})継続中に停滞が{stagnation_streak}エポック続いているため、"
                     "いったん「イベント解除」して次の適応フェーズへ移ることを推奨します。"
                 ),
             )
@@ -469,7 +517,7 @@ def advise_macro_event(
             event=None,
             command="そのまま放置（返信不要）",
             reason=(
-                f"現在のイベント({env_params.active_event})が機能しており、"
+                f"現在のイベント({env_params.active_event} / Stage {env_params.event_stage})が機能しており、"
                 f"生存率({unseen_survival_rate:.2f})・停滞連続数({stagnation_streak})ともに安定しているため現行維持を推奨します。"
             ),
         )

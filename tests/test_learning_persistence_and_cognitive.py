@@ -22,7 +22,8 @@ from emergent_body_ai.cognitive_eval import (
     evaluate_goal_conflict,
     evaluate_reversal_learning,
 )
-from emergent_body_ai.controller import EnvironmentParameters, advise_macro_event
+from emergent_body_ai.controller import EnvironmentParameters, advise_macro_event, apply_macro_event
+from emergent_body_ai.mail_directive import apply_directive_to_params, parse_directive_text
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.nervous_system import CTRNN
 from emergent_body_ai.physiology import HomeostaticState
@@ -212,3 +213,42 @@ def test_advise_macro_event_recommends_appropriately() -> None:
     )
     assert tidal.action == "trigger"
     assert tidal.event == "tidal_shallows"
+
+
+def test_event_stages_intensify_and_higher_nutrient_cap() -> None:
+    # Stage 1 -> 2 -> 3 progression via apply_macro_event and mail_directive
+    p1 = apply_macro_event(EnvironmentParameters(max_nutrients=44), "oxygen_surge", stage=1)
+    assert p1.event_stage == 1
+    assert p1.metabolic_efficiency_scale == 0.80
+
+    d_more = parse_directive_text("さらに変化")
+    assert d_more.intensify_event
+    p2 = apply_directive_to_params(p1, d_more)
+    assert p2.active_event == "oxygen_surge"
+    assert p2.event_stage == 2
+    assert p2.metabolic_efficiency_scale == 0.70
+
+    # Sending same event name also advances stage up to 3
+    d_same = parse_directive_text("大酸化")
+    p3 = apply_directive_to_params(p2, d_same)
+    assert p3.event_stage == 3
+    assert p3.metabolic_efficiency_scale == 0.60
+
+    # advise_macro_event recommends "intensify" when active event is below stage 3
+    advice = advise_macro_event(
+        stagnation_streak=0,
+        env_params=p1,
+        population=7,
+        genetic_diversity=0.80,
+        map_elites_coverage=0.20,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.0,
+        goal_conflict_score=0.76,
+    )
+    assert advice.action == "intensify"
+    assert advice.command == "さらに変化"
+
+    # Nutrient cap allows up to 100 (no longer clamped at 24)
+    d_food = parse_directive_text("栄養増")
+    p_rich = apply_directive_to_params(EnvironmentParameters(max_nutrients=60), d_food)
+    assert p_rich.max_nutrients == 64
