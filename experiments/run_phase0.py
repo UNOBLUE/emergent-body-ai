@@ -42,11 +42,14 @@ def run_simulation(steps: int = 100) -> dict:
 
     for _ in range(steps):
         head = body.segments[0]
+        # Ensure environmental food supply for long-term homeostatic evaluation
+        env.replenish_food(min_count=4, amount=0.3)
         food_positions = [(f.x, f.y) for f in env.food_sources]
 
         left_sig, right_sig = chem_sensor.sense_pair(head.x, head.y, head.angle, food_positions)
         chem_sig = (left_sig + right_sig) / 2.0 if food_positions else 0.0
-        chem_steering = (right_sig - left_sig) * 5.0
+        # Correct tropotaxis sign: left > right means turn left (+angle), left < right means turn right (-angle)
+        chem_steering = (left_sig - right_sig) * 5.0
 
         env_temp = env.get_temperature(head.x, head.y)
         temp_sig = temp_sensor.sense(env_temp)
@@ -111,5 +114,4 @@ def run_simulation(steps: int = 100) -> dict:
 
 
 if __name__ == "__main__":
-    res = run_simulation()
-    print(f"Phase 0 experiment completed: {res}")
+    run_simulation()

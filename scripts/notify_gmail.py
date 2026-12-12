@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import smtplib
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -32,13 +33,44 @@ def md_to_html(md_text: str, title: str) -> str:
     )
 
 
-def send_email(subject: str, md_body: str, sender: str, password: str, recipient: str) -> None:
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = sender
-    msg["To"] = recipient
-    msg.attach(MIMEText(md_body, "plain", "utf-8"))
-    msg.attach(MIMEText(md_to_html(md_body, subject), "html", "utf-8"))
+def send_email(
+    subject: str,
+    md_body: str,
+    sender: str,
+    password: str,
+    recipient: str,
+    inline_images: dict[str, Path] | None = None,
+) -> None:
+    root = MIMEMultipart("related")
+    root["Subject"] = subject
+    root["From"] = sender
+    root["To"] = recipient
+
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(md_body, "plain", "utf-8"))
+
+    html_content = md_to_html(md_body, subject)
+    if inline_images:
+        img_blocks = "".join(
+            f'<div style="margin:16px 0;"><img src="cid:{cid}" alt="{cid}" style="max-width:100%;border:1px solid #cbd5e1;border-radius:6px;"/></div>'
+            for cid, p in inline_images.items()
+            if p.exists()
+        )
+        html_content = html_content.replace("</body></html>", f"{img_blocks}</body></html>")
+
+    alt.attach(MIMEText(html_content, "html", "utf-8"))
+    root.attach(alt)
+
+    if inline_images:
+        for cid, img_path in inline_images.items():
+            if not img_path.exists():
+                continue
+            img = MIMEImage(img_path.read_bytes())
+            img.add_header("Content-ID", f"<{cid}>")
+            img.add_header("Content-Disposition", "inline", filename=img_path.name)
+            root.attach(img)
+
+    msg = root
 
     # Prefer STARTTLS on port 587 (more reliable on cloud runners), fallback to SSL 465
     last_exc: Exception | None = None

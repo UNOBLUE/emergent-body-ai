@@ -20,3 +20,10 @@ def test_food_consumption() -> None:
     consumed = env.consume_food(2.1, 2.0, eat_radius=0.5)
     assert abs(consumed - 0.3) < 1e-6
     assert len(env.food_sources) == 1
+
+
+def test_replenish_food() -> None:
+    env = Environment2D(width=10.0, height=10.0)
+    assert len(env.food_sources) == 0
+    env.replenish_food(min_count=3, amount=0.25)
+    assert len(env.food_sources) == 3

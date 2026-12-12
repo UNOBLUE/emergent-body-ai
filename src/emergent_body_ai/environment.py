@@ -28,6 +28,17 @@ class Environment2D:
         """Spawn a new food source at the given coordinates."""
         self.food_sources.append(FoodSource(x=x, y=y, amount=amount))
 
+    def replenish_food(self, min_count: int = 5, amount: float = 0.3) -> None:
+        """Ensure at least min_count food sources exist using deterministic placement."""
+        idx = 0
+        while len(self.food_sources) < min_count:
+            fx = ((idx * 3 + 1) * 2.3) % (self.width - 2.0) + 1.0
+            fy = ((idx * 5 + 2) * 1.7) % (self.height - 2.0) + 1.0
+            # Avoid spawning duplicate overlapping foods
+            if not any(math.hypot(f.x - fx, f.y - fy) < 0.5 for f in self.food_sources):
+                self.spawn_food(fx, fy, amount=amount)
+            idx += 1
+
     def get_temperature(self, x: float, y: float) -> float:
         """Compute localized temperature gradient (0.0 at bottom to 1.0 at top)."""
         clamped_y = max(0.0, min(self.height, y))
