@@ -194,8 +194,8 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
 
 def run_daily_cycle(
     checkpoint_path: Path,
-    epochs: int = 3,
-    epoch_steps: int = 60,
+    epochs: int = 8,
+    epoch_steps: int = 90,
     directive: EvolutionDirective | None = None,
     seed_base: int = 42,
 ) -> dict[str, object]:
@@ -294,6 +294,8 @@ def run_daily_cycle(
     local_step = 0
     predation_events_in_cycle = 0
     mut_rate = 0.15 * cp.env_params.mutation_rate_boost
+    frame_stride = max(2, (epochs * epoch_steps) // 120)
+    trace_stride = max(10, (epochs * epoch_steps) // 36)
 
     for _ in range(epochs):
         births_in_epoch = 0
@@ -505,7 +507,7 @@ def run_daily_cycle(
                     nutrient_count=len(env.nutrients),
                 )
             )
-            if local_step % 2 == 0:
+            if local_step % frame_stride == 0:
                 frames.append(
                     FrameSnapshot(
                         step=local_step,
@@ -535,7 +537,7 @@ def run_daily_cycle(
                         desiccation_hazard=env.config.desiccation_hazard,
                     )
                 )
-            if local_step % 10 == 0:
+            if local_step % trace_stride == 0:
                 for o in organisms:
                     traces.append(
                         AgentTracePoint(
@@ -840,8 +842,8 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run daily continuous biological evolution cycle.")
     parser.add_argument("--checkpoint", default=str(ROOT_DIR / "state" / "evolution_checkpoint.json"))
-    parser.add_argument("--epochs", type=int, default=3)
-    parser.add_argument("--epoch-steps", type=int, default=60)
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--epoch-steps", type=int, default=90)
     parser.add_argument("--directive", default="", help="Optional manual directive text.")
     parser.add_argument("--reset", action="store_true", help="Reset checkpoint to fresh Day 0 before running.")
     parser.add_argument("--rollback-day", type=int, default=None, help="Rollback checkpoint to specified Day before running.")
