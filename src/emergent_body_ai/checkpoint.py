@@ -23,9 +23,13 @@ class SavedOrganism:
     genome: Genome
     state: HomeostaticState
     root_id: int = 1
+    neural_states: list[float] | None = None
+    plastic_weights: list[list[float]] | None = None
+    eligibility_traces: list[list[float]] | None = None
+    sensory_baseline: list[float] | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "agent_id": self.agent_id,
             "root_id": self.root_id,
             "x": round(self.x, 4),
@@ -34,10 +38,27 @@ class SavedOrganism:
             "genome": self.genome.to_dict(),
             "state": self.state.to_dict(),
         }
+        if self.neural_states is not None:
+            payload["neural_states"] = [round(float(v), 6) for v in self.neural_states]
+        if self.plastic_weights is not None:
+            payload["plastic_weights"] = [
+                [round(float(w), 6) for w in row] for row in self.plastic_weights
+            ]
+        if self.eligibility_traces is not None:
+            payload["eligibility_traces"] = [
+                [round(float(t), 6) for t in row] for row in self.eligibility_traces
+            ]
+        if self.sensory_baseline is not None:
+            payload["sensory_baseline"] = [round(float(b), 6) for b in self.sensory_baseline]
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> SavedOrganism:
         aid = int(data["agent_id"])  # type: ignore[arg-type]
+        raw_ns = data.get("neural_states")
+        raw_pw = data.get("plastic_weights")
+        raw_et = data.get("eligibility_traces")
+        raw_sb = data.get("sensory_baseline")
         return cls(
             agent_id=aid,
             root_id=int(data.get("root_id", aid)),  # type: ignore[arg-type]
@@ -46,6 +67,18 @@ class SavedOrganism:
             heading=float(data["heading"]),  # type: ignore[arg-type]
             genome=Genome.from_dict(data["genome"]),  # type: ignore[arg-type]
             state=HomeostaticState.from_dict(data["state"]),  # type: ignore[arg-type]
+            neural_states=[float(v) for v in raw_ns] if isinstance(raw_ns, list) else None,
+            plastic_weights=(
+                [[float(w) for w in row] for row in raw_pw]
+                if isinstance(raw_pw, list)
+                else None
+            ),
+            eligibility_traces=(
+                [[float(t) for t in row] for row in raw_et]
+                if isinstance(raw_et, list)
+                else None
+            ),
+            sensory_baseline=[float(b) for b in raw_sb] if isinstance(raw_sb, list) else None,
         )
 
 
