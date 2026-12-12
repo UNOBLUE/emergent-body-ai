@@ -18,8 +18,11 @@ class SegmentedBody:
     segment_length: float = 0.35
     body_width: float = 0.25
     appendage_type: str = "none"
+    appendage_development: float = 0.6
     tail_propulsion_ratio: float = 0.2
     limb_articulation: float = 0.2
+    head_specialization: float = 0.2
+    trunk_specialization: float = 0.2
     growth_scale: float = 1.0
     joint_angles: list[float] = field(default_factory=list)
     total_distance: float = 0.0
@@ -67,19 +70,22 @@ class SegmentedBody:
         angle_sum = 0.0
         effort = 0.0
 
+        # Joint flexion with tagmosis stiffness: trunk stabilizes core, tail flexes for propulsion
         for i in range(num_joints):
             left = min(1.0, max(0.0, left_muscles[i] if i < len(left_muscles) else 0.0))
             right = min(1.0, max(0.0, right_muscles[i] if i < len(right_muscles) else 0.0))
             effort += left + right
 
-            target_angle = (left - right) * max_angle
+            is_tail_joint = i == num_joints - 1
+            flex_gain = (1.0 + 0.20 * self.tail_propulsion_ratio) if is_tail_joint else max(0.65, 1.0 - 0.25 * self.trunk_specialization)
+            target_angle = (left - right) * max_angle * flex_gain
             prev_angle = self.joint_angles[i]
             # Viscous damping toward target flexion
             new_angle = prev_angle + (target_angle - prev_angle) * min(1.0, dt * 4.0)
             new_angle = min(max_angle, max(-max_angle, new_angle))
             self.joint_angles[i] = new_angle
 
-            undulation_sum += abs(new_angle - prev_angle)
+            undulation_sum += abs(new_angle - prev_angle) * (1.25 if is_tail_joint else 1.0)
             angle_sum += new_angle
 
         # Realistic fluid vs terrestrial propulsion physics
@@ -90,6 +96,7 @@ class SegmentedBody:
         app_r = min(1.0, max(0.0, appendage_drive[1]))
         app_thrust = 0.5 * (app_l + app_r)
         app_turn = app_l - app_r
+        dev = 0.0 if self.appendage_type == "none" else min(1.0, max(0.15, self.appendage_development))
 
         # Fluid propulsion (undulation / fins) requires viscous medium; air (low viscosity) gives poor fluid push
         fluid_traction = min(1.15, (safe_visc / 0.70) ** 0.7)
@@ -99,21 +106,22 @@ class SegmentedBody:
         # Terrestrial contact requires limbs or bristles; limbless/fin bodies bog down under friction & gravity
         appendage_turn_bonus = 0.0
         if self.appendage_type == "limb":
-            limb_bonus = 1.0 + 0.60 * self.limb_articulation
-            ground_traction = (0.70 + 1.20 * ground_friction) * limb_bonus
-            # Limbs use ground contact directly rather than fluid viscosity
-            propulsion_mult = max(fluid_efficiency * 0.75, ground_traction) + 0.40 * app_thrust * max(0.2, ground_friction)
-            gravity_drag = 1.0 / (1.0 + 0.35 * gravity * (1.0 - 0.50 * self.limb_articulation))
-            appendage_turn_bonus = 0.50 * app_turn * (0.4 + 0.6 * ground_friction)
+            limb_bonus = 1.0 + 0.60 * self.limb_articulation * dev
+            # In open water (low ground_friction), limbs create drag and swim poorly compared to fins/limbless
+            water_drag_penalty = 1.0 - dev * 0.58 * (1.0 - min(1.0, ground_friction / 0.25))
+            ground_traction = (0.65 + 1.25 * ground_friction * dev) * limb_bonus * water_drag_penalty
+            propulsion_mult = ground_traction + 0.40 * dev * app_thrust * max(0.15, ground_friction)
+            gravity_drag = 1.0 / (1.0 + 0.35 * gravity * (1.0 - 0.50 * self.limb_articulation * dev))
+            appendage_turn_bonus = 0.50 * dev * app_turn * (0.4 + 0.6 * ground_friction)
         elif self.appendage_type == "fin":
             tail_bonus = 1.0 + 0.45 * self.tail_propulsion_ratio
-            land_penalty = 1.0 / (1.0 + 3.5 * ground_friction + 2.5 * gravity)
-            propulsion_mult = fluid_efficiency * (1.35 * tail_bonus + 0.25 * app_thrust) * land_penalty
+            land_penalty = 1.0 / (1.0 + (1.5 + 2.2 * dev) * ground_friction + 2.5 * gravity)
+            propulsion_mult = fluid_efficiency * (1.0 + 0.40 * dev * tail_bonus + 0.25 * dev * app_thrust) * land_penalty
             gravity_drag = 1.0
-            appendage_turn_bonus = 0.35 * app_turn * land_penalty
+            appendage_turn_bonus = 0.35 * dev * app_turn * land_penalty
         elif self.appendage_type == "bristle":
             land_penalty = 1.0 / (1.0 + 1.6 * ground_friction + 1.4 * gravity)
-            propulsion_mult = (fluid_efficiency * 0.85 + 0.35 * ground_friction) * land_penalty + 0.12 * app_thrust
+            propulsion_mult = (fluid_efficiency * 0.85 + 0.35 * dev * ground_friction) * land_penalty + 0.12 * dev * app_thrust
             gravity_drag = 1.0
         else:
             # Limbless (nematode-like): swims well in water, struggles heavily on dry land under gravity & friction
@@ -145,15 +153,35 @@ class SegmentedBody:
         movement_cost = (0.0012 * (effort / max(1, num_joints)) * drag_effort_mult + 0.002 * step_dist) * (0.7 + 0.3 * self.growth_scale)
         return dx, dy, movement_cost
 
+    def segment_widths(self) -> list[float]:
+        """Return differentiated segment widths (head, trunk, tail) reflecting tagmosis."""
+        base = self.effective_body_width
+        widths: list[float] = []
+        for idx in range(self.num_segments):
+            if idx == 0:
+                widths.append(base * (1.0 + 0.35 * self.head_specialization))
+            elif idx == self.num_segments - 1:
+                widths.append(base * max(0.45, 1.0 - 0.45 * self.tail_propulsion_ratio))
+            else:
+                widths.append(base * (1.0 + 0.45 * self.trunk_specialization))
+        return widths
+
     def segment_positions(self) -> list[tuple[float, float]]:
-        """Compute 2D coordinates from head (index 0) to tail."""
+        """Compute 2D coordinates from head (index 0) to tail with tagmosis proportions."""
         positions: list[tuple[float, float]] = [(self.x, self.y)]
         curr_x, curr_y = self.x, self.y
         curr_angle = self.heading + math.pi
         seg_len = self.effective_segment_length
-        for joint_angle in self.joint_angles:
+        num_joints = len(self.joint_angles)
+        for idx, joint_angle in enumerate(self.joint_angles):
             curr_angle += joint_angle
-            curr_x += math.cos(curr_angle) * seg_len
-            curr_y += math.sin(curr_angle) * seg_len
+            if idx == 0:
+                part_len = seg_len * max(0.75, 1.0 - 0.15 * self.head_specialization)
+            elif idx == num_joints - 1:
+                part_len = seg_len * (1.0 + 0.35 * self.tail_propulsion_ratio)
+            else:
+                part_len = seg_len * (1.0 + 0.15 * self.trunk_specialization)
+            curr_x += math.cos(curr_angle) * part_len
+            curr_y += math.sin(curr_angle) * part_len
             positions.append((curr_x, curr_y))
         return positions

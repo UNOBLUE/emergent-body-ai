@@ -88,6 +88,55 @@ def test_somatic_growth_and_biome_appendage_physics() -> None:
     )
     assert abs(dx_none_water) > abs(dx_none_land) * 4.0
 
+    # Limb must be weaker than fin and limbless in open marine water, and stronger in shallows
+    dx_limb_marine, _, _ = SegmentedBody(
+        x=0.0, y=0.0, appendage_type="limb", appendage_development=0.9, limb_articulation=0.9
+    ).step_physics([0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.85, ground_friction=0.02, gravity=0.05)
+    assert abs(dx_fin_water) > abs(dx_limb_marine) * 1.5
+    assert abs(dx_none_water) > abs(dx_limb_marine) * 1.2
+
+    dx_limb_shallows, _, _ = SegmentedBody(
+        x=0.0, y=0.0, appendage_type="limb", appendage_development=0.9, limb_articulation=0.9
+    ).step_physics([0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.50, ground_friction=0.38, gravity=0.35, appendage_drive=(0.8, 0.8))
+    dx_none_shallows, _, _ = SegmentedBody(x=0.0, y=0.0, appendage_type="none").step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.50, ground_friction=0.38, gravity=0.35
+    )
+    assert abs(dx_limb_shallows) > abs(dx_none_shallows) * 2.0
+
+
+def test_gradual_appendage_transition_and_tagmosis() -> None:
+    rng = random.Random(21)
+    base = Genome.random(rng, num_segments=5, num_neurons=6, num_inputs=13)
+    base.appendage_type = "none"
+    base.appendage_development = 0.0
+
+    # Over mutations, none never jumps directly to limb in a single mutation step
+    for _ in range(50):
+        child = base.mutate(rng, mutation_rate=0.5, mutate_morphology=True)
+        assert child.appendage_type in ("none", "bristle", "fin")
+        if child.appendage_type != "none":
+            assert child.appendage_development <= 0.35
+
+    # Tagmosis differentiates head, trunk, and tail widths and lengths
+    tagged = SegmentedBody(
+        x=10.0,
+        y=10.0,
+        num_segments=5,
+        segment_length=0.4,
+        body_width=0.3,
+        head_specialization=0.8,
+        trunk_specialization=0.9,
+        tail_propulsion_ratio=0.8,
+    )
+    widths = tagged.segment_widths()
+    assert len(widths) == 5
+    assert widths[1] > widths[0] > widths[-1]  # trunk widest, tail tapered
+
+    pts = tagged.segment_positions()
+    head_len = math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
+    tail_len = math.hypot(pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1])
+    assert tail_len > head_len
+
 
 def test_remote_sensors_and_spatial_biomes() -> None:
     cfg = EnvironmentConfig(width=40.0, height=30.0, spatial_biomes=True)
