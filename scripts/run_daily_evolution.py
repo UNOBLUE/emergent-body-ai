@@ -31,7 +31,7 @@ from emergent_body_ai.controller import (
     advise_macro_event,
     compute_control_reward,
 )
-from emergent_body_ai.diversity import MAPElitesArchive, resolve_predation
+from emergent_body_ai.diversity import MAPElitesArchive, plant_forage_efficiency, resolve_predation
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
 from emergent_body_ai.genome import Genome, genetic_diversity
 from emergent_body_ai.mail_directive import (
@@ -180,6 +180,7 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
             hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
             org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=phys_cfg)
             gained = env.forage(org.body.x, org.body.y, reach=1.3)
+            gained *= plant_forage_efficiency(org.genome.predation_trait)
             org.recent_forage = 0.85 * org.recent_forage + gained
             if gained > 0.0:
                 org.state.consume_nutrient(gained, config=phys_cfg)
@@ -399,6 +400,7 @@ def run_daily_cycle(
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
 
                 gained = env.forage(org.body.x, org.body.y, reach=1.3)
+                gained *= plant_forage_efficiency(org.genome.predation_trait)
                 org.recent_forage = 0.85 * org.recent_forage + gained
                 if gained > 0.0:
                     org.state.consume_nutrient(gained, config=step_cfg)
