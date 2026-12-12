@@ -154,6 +154,31 @@ def test_zone_nutrient_cycling_prevents_marine_starvation() -> None:
     assert len(env.nutrients) <= 40
 
 
+def test_allometric_metabolic_and_genetic_lifespan_scaling() -> None:
+    cfg = PhysiologyConfig(max_age=450)
+    # Larger body size -> longer lifespan
+    assert cfg.effective_max_age(body_size=2.0, metabolic_multiplier=1.0, lifespan_scale=1.0) > cfg.effective_max_age(
+        body_size=0.8, metabolic_multiplier=1.0, lifespan_scale=1.0
+    )
+    # Higher metabolic rate -> shorter lifespan (rate-of-living)
+    assert cfg.effective_max_age(body_size=1.0, metabolic_multiplier=0.7, lifespan_scale=1.0) > cfg.effective_max_age(
+        body_size=1.0, metabolic_multiplier=1.6, lifespan_scale=1.0
+    )
+    # Genetic lifespan_scale inherits, mutates, and trades off with basal metabolism
+    rng = random.Random(31)
+    g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    g.lifespan_scale = 1.0
+    low_cost = g.metabolic_cost_multiplier()
+    g.lifespan_scale = 1.6
+    high_cost = g.metabolic_cost_multiplier()
+    assert high_cost > low_cost
+
+    restored = Genome.from_dict(g.to_dict())
+    assert math.isclose(restored.lifespan_scale, 1.6, abs_tol=1e-6)
+    assert math.isclose(restored.reproductive_investment, g.reproductive_investment, abs_tol=1e-6)
+    assert math.isclose(restored.mutation_rate_modifier, g.mutation_rate_modifier, abs_tol=1e-6)
+
+
 def test_remote_sensors_and_spatial_biomes() -> None:
     cfg = EnvironmentConfig(width=40.0, height=30.0, spatial_biomes=True)
     env = Environment2D(config=cfg)
