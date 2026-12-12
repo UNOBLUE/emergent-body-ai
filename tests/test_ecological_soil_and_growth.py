@@ -11,7 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
 from emergent_body_ai.body import SegmentedBody
-from emergent_body_ai.diversity import plant_forage_efficiency, resolve_predation
+from emergent_body_ai.diversity import plant_forage_efficiency, resolve_predation, trophic_guild
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig, NutrientSource, Obstacle
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
@@ -181,11 +181,14 @@ def test_allometric_metabolic_and_genetic_lifespan_scaling() -> None:
 
 def test_trophic_tradeoff_between_predation_and_foraging() -> None:
     herbivore_eff = plant_forage_efficiency(0.0)
-    omnivore_eff = plant_forage_efficiency(0.4)
-    carnivore_eff = plant_forage_efficiency(1.0)
+    omnivore_eff = plant_forage_efficiency(0.45)
+    carnivore_eff = plant_forage_efficiency(0.85)
     assert math.isclose(herbivore_eff, 1.0, abs_tol=1e-6)
-    assert 0.5 < omnivore_eff < herbivore_eff
-    assert math.isclose(carnivore_eff, 0.15, abs_tol=1e-6)
+    assert 0.20 <= omnivore_eff < 0.60
+    assert carnivore_eff == 0.0
+    assert trophic_guild(0.1) == "herbivore"
+    assert trophic_guild(0.5) == "omnivore"
+    assert trophic_guild(0.85) == "carnivore"
 
 
 def test_predation_energy_threshold_and_power_ratio_damage() -> None:
@@ -212,6 +215,31 @@ def test_predation_energy_threshold_and_power_ratio_damage() -> None:
     assert gained > 0.0
     assert tiny_prey.integrity == 0.0
     assert tiny_prey.energy == 0.0
+
+
+def test_non_lethal_biting_has_net_negative_energy_and_carnivore_reversion() -> None:
+    cfg = PhysiologyConfig()
+    # Mutual/non-lethal biting must lose total system energy (no phantom energy)
+    a = HomeostaticState(energy=0.60, integrity=1.0)
+    b = HomeostaticState(energy=0.60, integrity=1.0)
+    total_before = a.energy + b.energy
+    gained = resolve_predation(1.3, 0.55, a, 1.0, 0.2, b, cfg)
+    assert gained > 0.0
+    assert b.integrity > 0.0
+    assert (a.energy + b.energy) < total_before
+
+    # Carnivore lineage can revert back to herbivory over mutations
+    rng = random.Random(101)
+    carn = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    carn.predation_trait = 0.85
+    saw_herbivore = False
+    curr = carn
+    for _ in range(40):
+        curr = curr.mutate(rng, mutation_rate=0.4, mutate_morphology=True)
+        if curr.predation_trait < 0.35:
+            saw_herbivore = True
+            break
+    assert saw_herbivore
 
 
 def test_remote_sensors_and_spatial_biomes() -> None:

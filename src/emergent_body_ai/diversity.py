@@ -92,13 +92,28 @@ class MAPElitesArchive:
         return archive
 
 
-def plant_forage_efficiency(predation_trait: float) -> float:
-    """Return digestive efficiency for plant/nutrient patches based on predation specialization.
+def trophic_guild(predation_trait: float) -> str:
+    """Classify organism into herbivore, omnivore, or obligate carnivore."""
+    if predation_trait < 0.35:
+        return "herbivore"
+    if predation_trait < 0.70:
+        return "omnivore"
+    return "carnivore"
 
-    Herbivores (predation_trait ~ 0) absorb 100%; specialized carnivores (predation_trait ~ 1)
-    absorb only 15%, creating a natural trophic trade-off between grazing and hunting.
+
+def plant_forage_efficiency(predation_trait: float) -> float:
+    """Return digestive efficiency for plant/nutrient patches across trophic guilds.
+
+    - Herbivores (<0.35): 83% - 100% efficiency
+    - Omnivores (0.35..0.70): 22% - 50% efficiency
+    - Obligate carnivores (>=0.70): 0% efficiency (cannot digest plants)
     """
-    return max(0.15, min(1.0, 1.0 - 0.85 * max(0.0, predation_trait)))
+    t = max(0.0, predation_trait)
+    if t >= 0.70:
+        return 0.0
+    if t >= 0.35:
+        return max(0.20, 0.50 - 0.80 * (t - 0.35))
+    return max(0.75, 1.0 - 0.50 * t)
 
 
 def _energy_combat_factor(energy: float, threshold: float = 0.45) -> float:
@@ -117,9 +132,11 @@ def resolve_predation(
     prey_state: HomeostaticState,
     phys_cfg: PhysiologyConfig = PhysiologyConfig(),
 ) -> float:
-    """Resolve one predator-prey contact event with energy-dependent power and ratio-based damage.
+    """Resolve one predator-prey contact event with thermodynamic loss on non-lethal bites.
 
-    Returns net energy gained by the predator (0.0 if predation fails).
+    Non-lethal bites yield zero biomass and incur digestive/attack losses so mutual biting
+    always yields a net-negative energy balance. Killing prey yields full remaining energy
+    plus body biomass.
     """
     if predator_trait < 0.35:
         return 0.0
@@ -128,13 +145,16 @@ def resolve_predation(
 
     # Attacking larger prey requires more energy regardless of outcome
     size_ratio = prey_size / max(0.2, predator_size)
-    attack_cost = min(predator_state.energy * 0.20, 0.012 + 0.014 * size_ratio)
+    attack_cost = min(predator_state.energy * 0.20, 0.015 + 0.015 * size_ratio)
     predator_state.energy = max(0.0, predator_state.energy - attack_cost)
 
     attack_power = predator_size * (1.0 + predator_trait) * _energy_combat_factor(predator_state.energy)
     defense_power = prey_size * (1.1 + 0.4 * prey_armor) * _energy_combat_factor(prey_state.energy)
     if attack_power <= defense_power:
         return 0.0
+
+    # Obligate carnivores digest meat more efficiently than omnivores
+    meat_efficiency = 0.90 if predator_trait >= 0.70 else 0.70
 
     # Damage scales with attack/defense power ratio; overwhelming size/power consumes prey completely
     power_ratio = attack_power / max(1e-6, defense_power)
@@ -145,9 +165,11 @@ def resolve_predation(
         stolen = prey_state.energy
         prey_state.energy = 0.0
         biomass_yield = 0.14 * min(3.0, max(0.2, prey_size))
+        absorbed = (stolen + biomass_yield) * meat_efficiency
     else:
-        stolen = min(prey_state.energy * 0.60, 0.55) * min(1.0, damage / 0.30)
+        # Non-lethal bite: no phantom biomass created, and digestive loss ensures net-negative sum
+        stolen = min(prey_state.energy * 0.50, 0.45) * min(1.0, damage / 0.30)
         prey_state.energy = max(0.0, prey_state.energy - stolen)
-        biomass_yield = 0.08 * min(3.0, max(0.2, prey_size)) * (damage / 0.25)
+        absorbed = stolen * meat_efficiency
 
-    return predator_state.consume_nutrient(stolen + biomass_yield, phys_cfg)
+    return predator_state.consume_nutrient(absorbed, phys_cfg)
