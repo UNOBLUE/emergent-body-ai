@@ -56,6 +56,7 @@ class EnvironmentParameters:
             gravity=self.gravity,
             desiccation_hazard=self.desiccation_hazard,
             obstacle_count=self.obstacle_count,
+            spatial_biomes=base.spatial_biomes,
         )
 
     def to_dict(self) -> dict[str, object]:

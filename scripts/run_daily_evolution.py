@@ -21,6 +21,7 @@ from emergent_body_ai.checkpoint import (
     EvolutionCheckpoint,
     SavedOrganism,
     load_checkpoint,
+    rollback_to_day,
     save_checkpoint,
 )
 from emergent_body_ai.cognitive_eval import evaluate_cognitive_suite
@@ -515,11 +516,18 @@ def run_daily_cycle(
                                 appendage_type=o.genome.appendage_type,
                                 predation_trait=o.genome.predation_trait,
                                 energy=o.state.energy,
+                                desiccation_resistance=o.genome.desiccation_resistance,
+                                plasticity_enabled=o.genome.plasticity_enabled,
+                                growth_scale=o.body.growth_scale,
                             )
                             for o in organisms
                         ],
                         predation_events=predation_events_in_cycle,
                         obstacles=[(round(obs.x, 3), round(obs.y, 3), round(obs.radius, 3)) for obs in env.obstacles],
+                        ambient_temp=round(mean_temp, 4),
+                        temp_gradient_x=env.config.temp_gradient_x,
+                        seasonal_offset=round(seasonal_offset, 4),
+                        desiccation_hazard=env.config.desiccation_hazard,
                     )
                 )
             if local_step % 10 == 0:
@@ -710,6 +718,7 @@ def run_daily_cycle(
         height=env.config.height,
         base_temp=env.config.base_temp,
         temp_gradient_x=env.config.temp_gradient_x,
+        spatial_biomes=env.config.spatial_biomes,
     )
     return {
         "summary": summary,
@@ -822,6 +831,8 @@ def main() -> int:
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--epoch-steps", type=int, default=60)
     parser.add_argument("--directive", default="", help="Optional manual directive text.")
+    parser.add_argument("--reset", action="store_true", help="Reset checkpoint to fresh Day 0 before running.")
+    parser.add_argument("--rollback-day", type=int, default=None, help="Rollback checkpoint to specified Day before running.")
     parser.add_argument("--no-email", action="store_true")
     args = parser.parse_args()
 
@@ -830,6 +841,11 @@ def main() -> int:
     recipient = os.environ.get("GMAIL_TO", "").strip() or sender
 
     cp_path = Path(args.checkpoint)
+    if args.reset:
+        save_checkpoint(cp_path, EvolutionCheckpoint(), save_snapshot=False)
+    elif args.rollback_day is not None:
+        rollback_to_day(cp_path, args.rollback_day)
+
     existing_cp = load_checkpoint(cp_path)
     seen_ids = existing_cp.processed_message_ids if existing_cp is not None else []
 
@@ -871,6 +887,7 @@ def main() -> int:
         base_temp=env_cfg.base_temp,
         temp_gradient_x=env_cfg.temp_gradient_x,
         active_event=str(result["summary"]["active_event"]),  # type: ignore[index]
+        spatial_biomes=env_cfg.spatial_biomes,
     )
 
     trend_path = ROOT_DIR / "experiments" / "daily_trend.png"

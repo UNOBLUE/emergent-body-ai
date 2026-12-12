@@ -18,6 +18,14 @@ on:
         description: 'Steps per epoch (default: 60)'
         required: false
         default: '60'
+      rollback_day:
+        description: 'Rollback to specific Day snapshot before running (e.g. 0, 5)'
+        required: false
+        default: ''
+      reset:
+        description: 'Reset evolution completely from Day 0 (true/false)'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -49,16 +57,23 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GMAIL_TO: ${{ secrets.GMAIL_TO }}
         run: |
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.reset }}" = "true" ]; then
+            EXTRA_ARGS="--reset"
+          elif [ -n "${{ github.event.inputs.rollback_day }}" ]; then
+            EXTRA_ARGS="--rollback-day ${{ github.event.inputs.rollback_day }}"
+          fi
           python3 scripts/run_daily_evolution.py \
             --epochs "${{ github.event.inputs.epochs || '3' }}" \
             --epoch-steps "${{ github.event.inputs.epoch_steps || '60' }}" \
-            --directive "${{ github.event.inputs.directive || '' }}"
+            --directive "${{ github.event.inputs.directive || '' }}" \
+            $EXTRA_ARGS
 
       - name: Commit and push updated checkpoint and daily report
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/evolution_checkpoint.json reports/daily/ experiments/daily_trajectory.svg experiments/daily_evolution.gif experiments/daily_trend.png
+          git add state/evolution_checkpoint.json state/snapshots/ reports/daily/ experiments/daily_trajectory.svg experiments/daily_evolution.gif experiments/daily_trend.png
           if ! git diff --cached --quiet; then
             git commit -m "chore(evolution): daily observation update ($(date +%Y-%m-%d))"
             git push

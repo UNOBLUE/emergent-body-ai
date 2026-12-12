@@ -156,13 +156,52 @@ class EvolutionCheckpoint:
         )
 
 
-def save_checkpoint(path: Path, checkpoint: EvolutionCheckpoint) -> None:
-    """Persist checkpoint atomically to JSON."""
+def snapshot_path_for_day(checkpoint_path: Path, day: int) -> Path:
+    """Return path to the per-day snapshot JSON for rollback."""
+    return checkpoint_path.parent / "snapshots" / f"day_{day:04d}.json"
+
+
+def save_day_snapshot(checkpoint_path: Path, checkpoint: EvolutionCheckpoint, keep_last: int = 60) -> Path:
+    """Save a per-day snapshot alongside the main checkpoint and prune old snapshots."""
+    snap_path = snapshot_path_for_day(checkpoint_path, checkpoint.day_count)
+    snap_path.parent.mkdir(parents=True, exist_ok=True)
+    snap_path.write_text(
+        json.dumps(checkpoint.to_dict(), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    existing = sorted(snap_path.parent.glob("day_*.json"))
+    if len(existing) > keep_last:
+        for old_path in existing[: len(existing) - keep_last]:
+            old_path.unlink(missing_ok=True)
+    return snap_path
+
+
+def load_day_snapshot(checkpoint_path: Path, day: int) -> EvolutionCheckpoint | None:
+    """Load snapshot for a specific day (day=0 returns a fresh initial checkpoint)."""
+    if day == 0:
+        return EvolutionCheckpoint()
+    snap_path = snapshot_path_for_day(checkpoint_path, day)
+    return load_checkpoint(snap_path)
+
+
+def rollback_to_day(checkpoint_path: Path, day: int) -> EvolutionCheckpoint:
+    """Restore main checkpoint to the state recorded at the end of `day`."""
+    target = load_day_snapshot(checkpoint_path, day)
+    if target is None:
+        raise FileNotFoundError(f"Snapshot for day {day} not found at {snapshot_path_for_day(checkpoint_path, day)}")
+    save_checkpoint(checkpoint_path, target)
+    return target
+
+
+def save_checkpoint(path: Path, checkpoint: EvolutionCheckpoint, save_snapshot: bool = True) -> None:
+    """Persist checkpoint atomically to JSON (and optionally save per-day snapshot)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(checkpoint.to_dict(), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    if save_snapshot and checkpoint.day_count > 0:
+        save_day_snapshot(path, checkpoint)
 
 
 def load_checkpoint(path: Path) -> EvolutionCheckpoint | None:
