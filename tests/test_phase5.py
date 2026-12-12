@@ -85,3 +85,21 @@ def test_phase5_three_group_comparison_and_unseen_eval() -> None:
     assert m_b["total_births"] > 0
     assert 0.0 <= m_b["unseen_survival_rate"] <= 1.0
     assert len(m_b["regimes_seen"]) == 6
+
+
+def test_controller_preserves_recovery_event_under_endangered() -> None:
+    rng = random.Random(3)
+    ctrl = EnvironmentController(strategy="adaptive")
+    oxygen_params = EnvironmentParameters(
+        active_event="oxygen_surge",
+        max_nutrients=40,
+        metabolic_efficiency_scale=0.80,
+    )
+    endangered_state = _make_state(epoch=2, population=5, cov=0.05)
+    analysis = EvolutionStateEstimator.analyze(endangered_state)
+
+    proposed = ctrl.propose(oxygen_params, endangered_state, analysis, rng)
+    validated = ctrl.validate(proposed, endangered_state, analysis)
+    assert validated.active_event == "oxygen_surge"
+    assert validated.max_nutrients >= 36
+    assert validated.metabolic_efficiency_scale == 0.80

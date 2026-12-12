@@ -279,17 +279,22 @@ class EnvironmentController:
         # Adaptive rule-based scaffolding controller
         if analysis.regime == "endangered":
             # Ease selection pressure and expand carrying capacity to prevent extinction
+            keep_event = current.active_event in ("oxygen_surge", "cambrian_explosion")
             return EnvironmentParameters(
                 base_temp=current.base_temp,
                 temp_gradient_x=round(current.temp_gradient_x * 0.7, 4),
-                max_nutrients=min(22, current.max_nutrients + 4),
-                nutrient_energy=min(0.55, round(current.nutrient_energy + 0.05, 3)),
+                max_nutrients=min(75, current.max_nutrients + 4),
+                nutrient_energy=min(0.60, round(current.nutrient_energy + 0.05, 3)),
                 viscosity=min(0.85, round(current.viscosity + 0.1, 3)),
                 ground_friction=max(0.0, round(current.ground_friction - 0.15, 3)),
                 gravity=max(0.0, round(current.gravity - 0.15, 3)),
                 desiccation_hazard=max(0.0, round(current.desiccation_hazard * 0.5, 4)),
+                active_event=current.active_event if keep_event else "none",
+                mutation_rate_boost=current.mutation_rate_boost if keep_event else 1.0,
+                metabolic_efficiency_scale=min(1.0, current.metabolic_efficiency_scale) if keep_event else 1.0,
+                environment_volatility=current.environment_volatility if keep_event else 0.0,
                 obstacle_count=max(0, current.obstacle_count - 3),
-                max_population=min(60, current.max_population + 5),
+                max_population=min(65, current.max_population + 5),
             )
 
         if analysis.regime in ("stagnant", "converged"):
@@ -355,16 +360,19 @@ class EnvironmentController:
         if self.strategy == "fixed":
             return proposed
         if state.population < 12 or analysis.extinction_risk > 0.60:
+            keep_event = proposed.active_event in ("oxygen_surge", "cambrian_explosion")
             return EnvironmentParameters(
                 temp_gradient_x=_clamp(proposed.temp_gradient_x, -0.02, 0.02),
-                max_nutrients=max(16, proposed.max_nutrients),
-                nutrient_energy=max(0.42, proposed.nutrient_energy),
+                max_nutrients=max(36, proposed.max_nutrients),
+                nutrient_energy=max(0.45, proposed.nutrient_energy),
                 viscosity=_clamp(proposed.viscosity, 0.4, 0.9),
                 ground_friction=min(0.35, proposed.ground_friction),
                 gravity=min(0.3, proposed.gravity),
                 desiccation_hazard=min(0.002, proposed.desiccation_hazard),
-                active_event="none",
-                mutation_rate_boost=1.0,
+                active_event=proposed.active_event if keep_event else "none",
+                mutation_rate_boost=proposed.mutation_rate_boost if keep_event else 1.0,
+                metabolic_efficiency_scale=min(1.0, proposed.metabolic_efficiency_scale) if keep_event else 1.0,
+                environment_volatility=proposed.environment_volatility if keep_event else 0.0,
                 obstacle_count=0,
                 max_population=max(40, proposed.max_population),
             )
