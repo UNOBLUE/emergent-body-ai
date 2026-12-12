@@ -31,7 +31,7 @@ from emergent_body_ai.controller import (
     advise_macro_event,
     compute_control_reward,
 )
-from emergent_body_ai.diversity import MAPElitesArchive, plant_forage_efficiency, resolve_predation
+from emergent_body_ai.diversity import MAPElitesArchive, plant_forage_efficiency, resolve_predation, trophic_guild
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
 from emergent_body_ai.genome import Genome, genetic_diversity
 from emergent_body_ai.mail_directive import (
@@ -640,6 +640,7 @@ def run_daily_cycle(
     mean_neurons = round(sum(o.genome.num_neurons for o in organisms) / len(organisms), 2) if organisms else 0.0
     mean_segments = round(sum(o.genome.num_segments for o in organisms) / len(organisms), 2) if organisms else 0.0
     app_dist = dict(Counter(o.genome.appendage_type for o in organisms))
+    trophic_dist = dict(Counter(trophic_guild(o.genome.predation_trait) for o in organisms))
     zone_dist = dict(Counter(env.zone_at(o.body.x, o.body.y) for o in organisms))
     mean_growth_scale = round(sum(o.body.growth_scale for o in organisms) / len(organisms), 3) if organisms else 0.0
     mean_lifespan_limit = (
@@ -724,6 +725,7 @@ def run_daily_cycle(
         "mean_neurons": mean_neurons,
         "mean_segments": mean_segments,
         "appendage_distribution": app_dist,
+        "trophic_distribution": trophic_dist,
         "zone_distribution": zone_dist,
         "mean_growth_scale": mean_growth_scale,
         "mean_lifespan_limit": mean_lifespan_limit,
@@ -855,7 +857,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
-        f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回\n"
+        f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"
         + "".join(f"- **速報**: {item}\n" for item in s.get("evolution_news", []))  # type: ignore[union-attr]
         + "\n"
         f"## 3. 進化サマリー\n"

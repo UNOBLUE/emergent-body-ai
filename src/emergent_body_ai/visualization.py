@@ -107,8 +107,10 @@ def _zone_color_rgb(zone: str, temp: float) -> tuple[int, int, int]:
 
 def _organism_color_rgb(org: "FrameOrganism") -> tuple[int, int, int]:
     """Color-code organism by ecological role and morphology."""
+    if org.predation_trait >= 0.70:
+        return (220, 38, 38)  # Red: Obligate Carnivore
     if org.predation_trait >= 0.35:
-        return (220, 38, 38)  # Red: Predator
+        return (234, 88, 12)  # Orange: Omnivore / Facultative Predator
     if org.appendage_type == "limb" or org.desiccation_resistance >= 0.45:
         return (22, 163, 74)  # Green: Terrestrial / Limb / Drought-tolerant
     if org.appendage_type == "fin":
@@ -449,7 +451,7 @@ def render_evolution_gif(
         legend_y = climate_y + climate_h + 8
         draw.text(
             (pad_x, legend_y),
-            "Red:Predator | Blue:Fin(Marine) | Green:Limb/Land | Purple:Bristle | Cyan:Primitive | WhiteDot:Plastic",
+            "Red:Carnivore | Orange:Omnivore | Blue:Fin | Green:Limb | Purple:Bristle | Cyan:Primitive",
             fill=(71, 85, 105),
         )
 
