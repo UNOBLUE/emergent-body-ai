@@ -29,6 +29,7 @@ class EvolutionDirective:
     steps_override: int | None = None
     reset_to_ocean: bool = False
     max_pop_delta: int = 0
+    intensify_event: bool = False
 
     def is_empty(self) -> bool:
         return (
@@ -41,6 +42,7 @@ class EvolutionDirective:
             and self.steps_override is None
             and not self.reset_to_ocean
             and self.max_pop_delta == 0
+            and not self.intensify_event
         )
 
 
@@ -121,6 +123,7 @@ def parse_directive_text(
         steps_override = min(500, max(20, int(m_steps.group(1))))
 
     reset_to_ocean = "海洋時代" in body or "海に戻" in body or "reset_ocean" in lower
+    intensify_event = any(k in body for k in ("さらに変化", "次段階", "強化", "段階")) or "intensify" in lower
 
     max_pop_delta = 0
     if re.search(r"個体数.{0,4}(?:増|多)", body):
@@ -141,6 +144,7 @@ def parse_directive_text(
         steps_override=steps_override,
         reset_to_ocean=reset_to_ocean,
         max_pop_delta=max_pop_delta,
+        intensify_event=intensify_event,
     )
 
 
@@ -164,23 +168,29 @@ def apply_directive_to_params(
             mutation_rate_boost=updated.mutation_rate_boost,
         )
     if directive.event is not None:
-        updated = apply_macro_event(updated, directive.event)
+        if directive.event == updated.active_event and directive.event != "none":
+            updated = apply_macro_event(updated, directive.event, stage=min(3, updated.event_stage + 1))
+        else:
+            updated = apply_macro_event(updated, directive.event, stage=1)
+    elif directive.intensify_event and updated.active_event != "none":
+        updated = apply_macro_event(updated, updated.active_event, stage=min(3, updated.event_stage + 1))
 
     return EnvironmentParameters(
         base_temp=min(0.85, max(0.15, round(updated.base_temp + directive.base_temp_delta, 4))),
         temp_gradient_x=updated.temp_gradient_x,
-        max_nutrients=min(24, max(8, updated.max_nutrients + directive.nutrients_delta)),
+        max_nutrients=min(100, max(12, updated.max_nutrients + directive.nutrients_delta)),
         nutrient_energy=updated.nutrient_energy,
         viscosity=updated.viscosity,
         ground_friction=min(0.85, max(0.0, round(updated.ground_friction + directive.friction_delta, 4))),
         gravity=updated.gravity,
         desiccation_hazard=min(0.008, max(0.0, round(updated.desiccation_hazard + directive.desiccation_delta, 5))),
         active_event=updated.active_event,
+        event_stage=updated.event_stage,
         mutation_rate_boost=updated.mutation_rate_boost,
         metabolic_efficiency_scale=updated.metabolic_efficiency_scale,
         environment_volatility=updated.environment_volatility,
         obstacle_count=updated.obstacle_count,
-        max_population=min(70, max(18, updated.max_population + directive.max_pop_delta)),
+        max_population=min(100, max(18, updated.max_population + directive.max_pop_delta)),
     )
 
 

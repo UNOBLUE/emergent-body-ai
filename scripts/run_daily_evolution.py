@@ -775,6 +775,13 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
             f"> **判断理由**: {reason}\n"
             f"> **実行方法**: 適用する場合は、このメールに `{command}` と返信してください（自動発動は行いません）。\n\n"
         )
+    elif action == "intensify":
+        label = event_labels.get(str(rec_event), str(rec_event))
+        approval_block = (
+            f"\n> **【推奨アクション：現イベントをさらに変化】 {label}**\n"
+            f"> **判断理由**: {reason}\n"
+            f"> **実行方法**: 段階を進める場合は、このメールに `さらに変化`（または同じイベント名）と返信してください。\n\n"
+        )
     elif action == "clear":
         approval_block = (
             f"\n> **【推奨アクション：現行イベント解除】 `{command}`**\n"
@@ -811,7 +818,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
         f"- **生存個体数 / 累計出生数 / 最大世代**: `{s['population']}` / `{s['total_births']}` / `{s['max_generation']}`\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
-        f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}`\n"
+        f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}` (Stage `{ep.get('event_stage', 1)}`)\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
         f"- **生息域分布 (海/浅瀬/陸)**: `{s.get('zone_distribution', {})}` (平均成長度: `{s.get('mean_growth_scale', 1.0)}`)\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
@@ -821,7 +828,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"---\n\n"
         f"### メール返信による指示方法\n"
         f"このメールにそのまま返信すると、次回の自動実行で指示が反映されます：\n"
-        f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `大酸化` / `気候変動` / `干潟` / `植物上陸` / `イベント解除`\n"
+        f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `大酸化` / `気候変動` / `干潟` / `植物上陸` / `さらに変化` / `イベント解除`\n"
         f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖` / `海洋時代`\n"
         f"- 制御モード: `適応` / `固定` / `ランダム`\n"
     )
