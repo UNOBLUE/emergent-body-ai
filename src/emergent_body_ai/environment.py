@@ -54,6 +54,7 @@ class EnvironmentConfig:
     gravity: float = 0.0
     desiccation_hazard: float = 0.0
     obstacle_count: int = 0
+    spatial_biomes: bool = False
 
 
 @dataclass
@@ -81,6 +82,34 @@ class Environment2D:
         cx = min(max(0.0, x), self.config.width)
         cy = min(max(0.0, y), self.config.height)
         return cx, cy
+
+    def zone_at(self, x: float, y: float) -> str:
+        """Return ecological zone ('marine', 'shallows', 'terrestrial') at (x, y)."""
+        if not self.config.spatial_biomes:
+            return self.config.biome
+        ratio = x / max(1e-6, self.config.width)
+        if ratio < 0.42:
+            return "marine"
+        if ratio < 0.68:
+            return "shallows"
+        return "terrestrial"
+
+    def local_physics_at(self, x: float, y: float) -> tuple[float, float, float, float]:
+        """Return (viscosity, ground_friction, gravity, desiccation_hazard) at (x, y)."""
+        if not self.config.spatial_biomes:
+            return (
+                self.config.viscosity,
+                self.config.ground_friction,
+                self.config.gravity,
+                self.config.desiccation_hazard,
+            )
+        zone = self.zone_at(x, y)
+        if zone == "marine":
+            return (max(0.70, self.config.viscosity), 0.02, 0.05, 0.0)
+        if zone == "shallows":
+            return (0.50, 0.38, 0.35, max(0.0012, self.config.desiccation_hazard * 0.6))
+        # terrestrial
+        return (0.20, 0.72, 0.80, max(0.0035, self.config.desiccation_hazard * 1.5))
 
     def temperature_at(self, x: float, y: float, seasonal_offset: float = 0.0) -> float:
         """Return ambient temperature at (x, y) centered around base_temp plus seasonal shift."""

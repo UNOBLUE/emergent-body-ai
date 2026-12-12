@@ -1,0 +1,113 @@
+"""Tests for realistic predation, somatic growth, appendage physics, remote sensors, and spatial biomes."""
+
+from __future__ import annotations
+
+import math
+import random
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR / "scripts"))
+
+from emergent_body_ai.body import SegmentedBody
+from emergent_body_ai.diversity import resolve_predation
+from emergent_body_ai.environment import Environment2D, EnvironmentConfig, NutrientSource, Obstacle
+from emergent_body_ai.genome import Genome
+from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
+from emergent_body_ai.sensors import BodySensors
+from run_daily_evolution import run_daily_cycle
+
+
+def test_predation_has_attack_cost_and_scales_with_prey_energy() -> None:
+    cfg = PhysiologyConfig()
+    # Failed attack against much larger prey still costs energy
+    pred_state = HomeostaticState(energy=0.7)
+    big_prey = HomeostaticState(energy=0.8)
+    gained_fail = resolve_predation(1.0, 0.8, pred_state, 5.0, 0.5, big_prey, cfg)
+    assert gained_fail == 0.0
+    assert pred_state.energy < 0.7
+
+    # Successful attack yields more when prey holds more energy
+    p1 = HomeostaticState(energy=0.3)
+    prey_poor = HomeostaticState(energy=0.1)
+    gain_poor = resolve_predation(2.0, 0.8, p1, 1.0, 0.0, prey_poor, cfg)
+
+    p2 = HomeostaticState(energy=0.3)
+    prey_rich = HomeostaticState(energy=0.9)
+    gain_rich = resolve_predation(2.0, 0.8, p2, 1.0, 0.0, prey_rich, cfg)
+
+    assert gain_rich > gain_poor > 0.0
+
+
+def test_somatic_growth_and_biome_appendage_physics() -> None:
+    phys_cfg = PhysiologyConfig(maturation_age=100)
+    young = HomeostaticState(age=0)
+    adult = HomeostaticState(age=100)
+    assert math.isclose(young.maturity(phys_cfg), 0.45, abs_tol=1e-6)
+    assert math.isclose(adult.maturity(phys_cfg), 1.0, abs_tol=1e-6)
+
+    body = SegmentedBody(x=5.0, y=5.0, num_segments=4, body_width=0.25)
+    body.apply_growth(young.maturity(phys_cfg))
+    young_size = body.effective_size
+    body.apply_growth(adult.maturity(phys_cfg))
+    assert body.effective_size > young_size
+
+    # Fins with tail propulsion excel in marine water; articulated limbs excel on land
+    fin_body = SegmentedBody(x=0.0, y=0.0, appendage_type="fin", tail_propulsion_ratio=0.9)
+    limb_body = SegmentedBody(x=0.0, y=0.0, appendage_type="limb", limb_articulation=0.9)
+
+    dx_fin_water, _, _ = fin_body.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.85, ground_friction=0.02, gravity=0.05, appendage_drive=(0.8, 0.8)
+    )
+    dx_limb_water, _, _ = limb_body.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.85, ground_friction=0.02, gravity=0.05, appendage_drive=(0.8, 0.8)
+    )
+    assert abs(dx_fin_water) > abs(dx_limb_water)
+
+    fin_land = SegmentedBody(x=0.0, y=0.0, appendage_type="fin", tail_propulsion_ratio=0.9)
+    limb_land = SegmentedBody(x=0.0, y=0.0, appendage_type="limb", limb_articulation=0.9)
+    dx_fin_land, _, _ = fin_land.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.20, ground_friction=0.72, gravity=0.80, appendage_drive=(0.8, 0.8)
+    )
+    dx_limb_land, _, _ = limb_land.step_physics(
+        [0.9, 0.2, 0.9], [0.1, 0.8, 0.1], viscosity=0.20, ground_friction=0.72, gravity=0.80, appendage_drive=(0.8, 0.8)
+    )
+    assert abs(dx_limb_land) > abs(dx_fin_land)
+
+
+def test_remote_sensors_and_spatial_biomes() -> None:
+    cfg = EnvironmentConfig(width=40.0, height=30.0, spatial_biomes=True)
+    env = Environment2D(config=cfg)
+    assert env.zone_at(5.0, 15.0) == "marine"
+    assert env.zone_at(22.0, 15.0) == "shallows"
+    assert env.zone_at(35.0, 15.0) == "terrestrial"
+
+    v_m, f_m, g_m, d_m = env.local_physics_at(5.0, 15.0)
+    v_t, f_t, g_t, d_t = env.local_physics_at(35.0, 15.0)
+    assert v_m > v_t
+    assert f_t > f_m and g_t > g_m and d_t > d_m
+
+    env.nutrients.append(NutrientSource(x=10.0, y=5.0, amount=0.4))
+    env.obstacles.append(Obstacle(x=9.0, y=5.0, radius=1.0))
+    rng = random.Random(10)
+    genome = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    body = SegmentedBody(x=5.0, y=5.0, heading=0.0)
+    state = HomeostaticState()
+
+    vec = BodySensors.sense_with_remote(body, env, state, genome, neighbors=[(11.0, 5.0, 2.0)])
+    assert len(vec) == 13
+    assert all(math.isfinite(x) for x in vec)
+    # Nutrient and obstacle directly ahead should activate remote forward channels
+    assert vec[9] > 0.0
+    assert vec[12] > 0.0
+
+
+def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
+    cp_path = tmp_path / "cp_eco.json"
+    res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
+    summary = res["summary"]
+    assert isinstance(summary, dict)
+    assert "zone_distribution" in summary
+    assert "mean_growth_scale" in summary
+    assert 0.35 <= float(summary["mean_growth_scale"]) <= 1.0  # type: ignore[arg-type]

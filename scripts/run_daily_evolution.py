@@ -94,6 +94,9 @@ def _build_organism(
             segment_length=genome.segment_length,
             body_width=genome.body_width,
             appendage_type=genome.appendage_type,
+            tail_propulsion_ratio=genome.tail_propulsion_ratio,
+            limb_articulation=genome.limb_articulation,
+            growth_scale=state.maturity(PhysiologyConfig()),
         ),
         brain=CTRNN(
             genome=genome,
@@ -198,12 +201,21 @@ def run_daily_cycle(
         cp = EvolutionCheckpoint()
 
     rng = random.Random(seed_base + cp.day_count)
-    env_cfg = cp.env_params.apply_to_config(EnvironmentConfig(max_nutrients=16, nutrient_energy=0.45))
+    env_cfg = cp.env_params.apply_to_config(
+        EnvironmentConfig(
+            width=40.0,
+            height=30.0,
+            max_nutrients=24,
+            nutrient_energy=0.45,
+            spatial_biomes=True,
+        )
+    )
     phys_cfg = PhysiologyConfig(
         max_age=450,
         basal_metabolism=0.0020,
         reproduction_energy_threshold=0.80,
         reproduction_cost=0.38,
+        maturation_age=60,
     )
 
     applied_directive_summary = "なし"
@@ -245,7 +257,7 @@ def run_daily_cycle(
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=9, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
@@ -294,7 +306,7 @@ def run_daily_cycle(
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
             positions = [
-                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.body_width * o.body.num_segments)
+                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.effective_size)
                 for o in organisms
             ]
             seasonal_offset = 0.08 * math.sin(2.0 * math.pi * cp.total_steps / 240.0)
@@ -312,25 +324,29 @@ def run_daily_cycle(
                     for nid, rid, nx, ny, _ in positions
                     if nid != org.agent_id
                 )
+                org.body.apply_growth(org.state.maturity(phys_cfg))
                 prev_drive = org.state.homeostatic_drive(phys_cfg)
-                raw = BodySensors.sense_with_social(org.body, env, org.state, org.genome, neighbors, phys_cfg)
+                raw = BodySensors.sense_with_remote(org.body, env, org.state, org.genome, neighbors, phys_cfg)
                 vec, cm = org.adapter.adapt(raw, org.genome.adaptation_rate)
 
                 deficit = max(0.0, phys_cfg.optimal_energy - org.state.energy)
                 nm = min(1.0, max(-1.0, deficit * 2.0 + org.genome.exploration_drive_bias - org.recent_forage * 2.5))
                 org.brain.step(vec, dt=0.1, neuromod_state=nm)
                 lm, rm = org.brain.motor_outputs(org.body.num_segments)
+                app_drive = org.brain.appendage_outputs()
+                visc, fric, grav, local_des = env.local_physics_at(org.body.x, org.body.y)
                 _, _, movement_cost = org.body.step_physics(
                     lm, rm,
                     muscle_strength=org.genome.muscle_strength,
-                    viscosity=env.config.viscosity,
-                    ground_friction=env.config.ground_friction,
-                    gravity=env.config.gravity,
+                    viscosity=visc,
+                    ground_friction=fric,
+                    gravity=grav,
                     dt=0.1,
+                    appendage_drive=app_drive,
                 )
                 org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
                 org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
-                    org.body.x, org.body.y, body_radius=org.genome.body_width
+                    org.body.x, org.body.y, body_radius=org.body.effective_body_width
                 )
 
                 morph_mult = org.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale
@@ -348,7 +364,12 @@ def run_daily_cycle(
                 )
                 org.state.step_metabolism(movement_cost=movement_cost, config=step_cfg)
                 ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
-                hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
+                maturity_val = org.state.maturity(step_cfg)
+                eff_desiccation = min(
+                    1.0,
+                    max(0.0, org.genome.desiccation_resistance + org.genome.metamorphosis_shift * (maturity_val - 0.5)),
+                )
+                hazard = local_des * (1.0 - 0.85 * eff_desiccation)
                 if kin_nearby:
                     hazard *= 0.80
                 hazard += 0.015 * obs_impact
@@ -417,10 +438,10 @@ def run_daily_cycle(
                         continue
                     if math.hypot(pred.body.x - prey.body.x, pred.body.y - prey.body.y) <= 1.1:
                         if resolve_predation(
-                            pred.body.body_width * pred.body.num_segments,
+                            pred.body.effective_size,
                             pred.genome.predation_trait,
                             pred.state,
-                            prey.body.body_width * prey.body.num_segments,
+                            prey.body.effective_size,
                             prey.genome.desiccation_resistance,
                             prey.state,
                             phys_cfg,
@@ -582,6 +603,8 @@ def run_daily_cycle(
     mean_neurons = round(sum(o.genome.num_neurons for o in organisms) / len(organisms), 2) if organisms else 0.0
     mean_segments = round(sum(o.genome.num_segments for o in organisms) / len(organisms), 2) if organisms else 0.0
     app_dist = dict(Counter(o.genome.appendage_type for o in organisms))
+    zone_dist = dict(Counter(env.zone_at(o.body.x, o.body.y) for o in organisms))
+    mean_growth_scale = round(sum(o.body.growth_scale for o in organisms) / len(organisms), 3) if organisms else 0.0
     predator_count = sum(1 for o in organisms if o.genome.predation_trait >= 0.35)
 
     # Dominant lineage & mutation highlights
@@ -648,6 +671,8 @@ def run_daily_cycle(
         "mean_neurons": mean_neurons,
         "mean_segments": mean_segments,
         "appendage_distribution": app_dist,
+        "zone_distribution": zone_dist,
+        "mean_growth_scale": mean_growth_scale,
         "predator_count": predator_count,
         "predation_events": predation_events_in_cycle,
         "dominant_lineage": dominant_lineage_desc,
@@ -777,6 +802,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}`\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
+        f"- **生息域分布 (海/浅瀬/陸)**: `{s.get('zone_distribution', {})}` (平均成長度: `{s.get('mean_growth_scale', 1.0)}`)\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 4. 次回に向けた環境パラメータ\n"
         f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`, `max_population={ep.get('max_population', 40)}`\n"

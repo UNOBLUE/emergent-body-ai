@@ -159,3 +159,21 @@ class CTRNN:
             right.append(r_val)
 
         return left, right
+
+    def appendage_outputs(self) -> tuple[float, float]:
+        """Decode paired left/right appendage drive signals in [0, 1] from neural states."""
+        n = self.genome.num_neurons
+        if n == 0:
+            return 0.5, 0.5
+        activations = [
+            _sigmoid(self.states[j] + self.genome.biases[j])
+            for j in range(n)
+        ]
+        # Use dedicated output rows if available, otherwise derive from tail-end interneurons
+        if len(self.genome.output_weights) >= 2:
+            l_row = self.genome.output_weights[-2]
+            r_row = self.genome.output_weights[-1]
+            l_val = _sigmoid(sum(l_row[j] * activations[j] for j in range(min(n, len(l_row)))))
+            r_val = _sigmoid(sum(r_row[j] * activations[j] for j in range(min(n, len(r_row)))))
+            return l_val, r_val
+        return activations[0], activations[-1]
