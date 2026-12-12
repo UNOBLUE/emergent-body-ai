@@ -370,6 +370,157 @@ class EnvironmentController:
         return proposed
 
 
+@dataclass
+class EventRecommendation:
+    """Actionable recommendation on whether to hold or trigger a macro-evolutionary event."""
+
+    action: str  # "hold" | "trigger" | "clear"
+    event: str | None
+    command: str
+    reason: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "action": self.action,
+            "event": self.event,
+            "command": self.command,
+            "reason": self.reason,
+        }
+
+
+EVENT_COMMANDS: dict[str, str] = {
+    "cambrian_explosion": "カンブリア爆発",
+    "snowball_earth": "スノーボールアース",
+    "meteor_impact": "隕石衝突",
+    "oxygen_surge": "大酸化",
+    "climate_oscillation": "気候変動",
+    "tidal_shallows": "干潟",
+    "terrestrial_bloom": "植物上陸",
+}
+
+
+def advise_macro_event(
+    *,
+    stagnation_streak: int,
+    env_params: EnvironmentParameters,
+    population: int,
+    genetic_diversity: float,
+    map_elites_coverage: float,
+    unseen_survival_rate: float,
+    reversal_learning_advantage: float,
+    goal_conflict_score: float,
+) -> EventRecommendation:
+    """Diagnose current metrics and advise whether to hold or apply a biological-history event."""
+    # 1. Extinction / severe stress guard
+    if population < 12 or unseen_survival_rate < 0.6:
+        if env_params.active_event in ("snowball_earth", "meteor_impact", "terrestrial_bloom"):
+            return EventRecommendation(
+                action="clear",
+                event=None,
+                command="イベント解除",
+                reason=(
+                    f"生存個体数({population})または未知環境生存率({unseen_survival_rate:.2f})が低下しているため、"
+                    f"現在の高負荷イベント({env_params.active_event})を解除して回復を優先すべきです。"
+                ),
+            )
+        return EventRecommendation(
+            action="trigger",
+            event="oxygen_surge",
+            command=EVENT_COMMANDS["oxygen_surge"],
+            reason=(
+                f"生存個体数({population})または未知環境生存率({unseen_survival_rate:.2f})が低下しているため、"
+                "代謝効率を改善して栄養を補う「大酸化」を推奨します。"
+            ),
+        )
+
+    # 2. If an event is active and stagnation persists, suggest switching or clearing
+    if env_params.active_event != "none":
+        if env_params.active_event == "cambrian_explosion" and reversal_learning_advantage < 0.005 and stagnation_streak >= 1:
+            return EventRecommendation(
+                action="trigger",
+                event="climate_oscillation",
+                command=EVENT_COMMANDS["climate_oscillation"],
+                reason=(
+                    f"現在の「カンブリア爆発」下で逆転学習優位性({reversal_learning_advantage:+.4f})が伸び悩んでおり、"
+                    "環境変動を与えて生涯学習の活用を促す「気候変動」への切り替えを推奨します。"
+                ),
+            )
+        if stagnation_streak >= 2:
+            return EventRecommendation(
+                action="clear",
+                event=None,
+                command="イベント解除",
+                reason=(
+                    f"イベント({env_params.active_event})継続中に停滞が{stagnation_streak}エポック続いているため、"
+                    "いったん「イベント解除」して次の適応フェーズへ移ることを推奨します。"
+                ),
+            )
+        return EventRecommendation(
+            action="hold",
+            event=None,
+            command="そのまま放置（返信不要）",
+            reason=(
+                f"現在のイベント({env_params.active_event})が機能しており、"
+                f"生存率({unseen_survival_rate:.2f})・停滞連続数({stagnation_streak})ともに安定しているため現行維持を推奨します。"
+            ),
+        )
+
+    # 3. No active event: choose intervention only when metrics indicate a clear bottleneck
+    if reversal_learning_advantage < 0.005 and (stagnation_streak >= 1 or genetic_diversity < 0.35):
+        return EventRecommendation(
+            action="trigger",
+            event="climate_oscillation",
+            command=EVENT_COMMANDS["climate_oscillation"],
+            reason=(
+                f"逆転学習の優位性({reversal_learning_advantage:+.4f})が小さく、固定回路依存が強いため、"
+                "環境変動で生涯学習を誘導する「気候変動」を推奨します。"
+            ),
+        )
+
+    if genetic_diversity < 0.30 or map_elites_coverage < 0.50:
+        return EventRecommendation(
+            action="trigger",
+            event="cambrian_explosion",
+            command=EVENT_COMMANDS["cambrian_explosion"],
+            reason=(
+                f"遺伝的多様性({genetic_diversity:.3f})またはカバレッジ({map_elites_coverage:.2f})が低いため、"
+                "変異率と収容力を広げる「カンブリア爆発」を推奨します。"
+            ),
+        )
+
+    if env_params.gravity < 0.20 and unseen_survival_rate >= 0.90 and goal_conflict_score >= 0.65 and stagnation_streak >= 2:
+        return EventRecommendation(
+            action="trigger",
+            event="tidal_shallows",
+            command=EVENT_COMMANDS["tidal_shallows"],
+            reason=(
+                f"海洋適応が安定(生存率={unseen_survival_rate:.2f}, 競合スコア={goal_conflict_score:.2f})しているため、"
+                "浅瀬・陸上進出へ段階移行する「干潟」を推奨します。"
+            ),
+        )
+
+    if 0.20 <= env_params.gravity < 0.50 and unseen_survival_rate >= 0.85 and stagnation_streak >= 2:
+        return EventRecommendation(
+            action="trigger",
+            event="terrestrial_bloom",
+            command=EVENT_COMMANDS["terrestrial_bloom"],
+            reason=(
+                f"浅瀬環境での適応が安定(生存率={unseen_survival_rate:.2f})しているため、"
+                "本格的な陸上適応を促す「植物上陸」を推奨します。"
+            ),
+        )
+
+    return EventRecommendation(
+        action="hold",
+        event=None,
+        command="そのまま放置（返信不要）",
+        reason=(
+            f"多様性({genetic_diversity:.3f})・未知環境生存率({unseen_survival_rate:.2f})・"
+            f"目標競合スコア({goal_conflict_score:.2f})が良好に推移しているため、このまま放置して観察を続けることを推奨します。"
+        ),
+    )
+
+
 def recommend_macro_event(
     stagnation_streak: int,
     env_params: EnvironmentParameters,
