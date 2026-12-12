@@ -11,13 +11,13 @@ on:
         required: false
         default: ''
       epochs:
-        description: 'Epochs per run (slow observation default: 3)'
+        description: 'Epochs per run (default: 8)'
         required: false
-        default: '3'
+        default: '8'
       epoch_steps:
-        description: 'Steps per epoch (default: 60)'
+        description: 'Steps per epoch (default: 90)'
         required: false
-        default: '60'
+        default: '90'
       rollback_day:
         description: 'Rollback to specific Day snapshot before running (e.g. 0, 5)'
         required: false
@@ -64,8 +64,8 @@ jobs:
             EXTRA_ARGS="--rollback-day ${{ github.event.inputs.rollback_day }}"
           fi
           python3 scripts/run_daily_evolution.py \
-            --epochs "${{ github.event.inputs.epochs || '3' }}" \
-            --epoch-steps "${{ github.event.inputs.epoch_steps || '60' }}" \
+            --epochs "${{ github.event.inputs.epochs || '8' }}" \
+            --epoch-steps "${{ github.event.inputs.epoch_steps || '90' }}" \
             --directive "${{ github.event.inputs.directive || '' }}" \
             $EXTRA_ARGS
 
