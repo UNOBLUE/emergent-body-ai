@@ -188,6 +188,32 @@ def test_trophic_tradeoff_between_predation_and_foraging() -> None:
     assert math.isclose(carnivore_eff, 0.15, abs_tol=1e-6)
 
 
+def test_predation_energy_threshold_and_power_ratio_damage() -> None:
+    cfg = PhysiologyConfig()
+    # Above energy threshold (>= 0.45), combat power does not depend on extra energy
+    prey_a = HomeostaticState(energy=0.50, integrity=1.0)
+    prey_b = HomeostaticState(energy=0.95, integrity=1.0)
+    pred_a = HomeostaticState(energy=0.60)
+    pred_b = HomeostaticState(energy=0.95)
+    resolve_predation(1.5, 0.7, pred_a, 1.0, 0.2, prey_a, cfg)
+    resolve_predation(1.5, 0.7, pred_b, 1.0, 0.2, prey_b, cfg)
+    assert math.isclose(prey_a.integrity, prey_b.integrity, abs_tol=1e-6)
+
+    # Low energy (< 0.45) reduces predator attack power so an otherwise winnable fight fails
+    exhausted_pred = HomeostaticState(energy=0.12)
+    strong_prey = HomeostaticState(energy=0.80, integrity=1.0)
+    assert resolve_predation(1.3, 0.6, exhausted_pred, 1.2, 0.2, strong_prey, cfg) == 0.0
+    assert strong_prey.integrity == 1.0
+
+    # Large predator completely consumes much smaller prey in a single strike
+    giant_pred = HomeostaticState(energy=0.80)
+    tiny_prey = HomeostaticState(energy=0.60, integrity=1.0)
+    gained = resolve_predation(3.5, 0.9, giant_pred, 0.8, 0.1, tiny_prey, cfg)
+    assert gained > 0.0
+    assert tiny_prey.integrity == 0.0
+    assert tiny_prey.energy == 0.0
+
+
 def test_remote_sensors_and_spatial_biomes() -> None:
     cfg = EnvironmentConfig(width=40.0, height=30.0, spatial_biomes=True)
     env = Environment2D(config=cfg)

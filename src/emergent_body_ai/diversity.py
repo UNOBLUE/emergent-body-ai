@@ -101,6 +101,13 @@ def plant_forage_efficiency(predation_trait: float) -> float:
     return max(0.15, min(1.0, 1.0 - 0.85 * max(0.0, predation_trait)))
 
 
+def _energy_combat_factor(energy: float, threshold: float = 0.45) -> float:
+    """Scale combat capability down when energy is below threshold; full power at or above threshold."""
+    if energy >= threshold:
+        return 1.0
+    return max(0.30, max(0.0, energy) / threshold)
+
+
 def resolve_predation(
     predator_size: float,
     predator_trait: float,
@@ -110,7 +117,7 @@ def resolve_predation(
     prey_state: HomeostaticState,
     phys_cfg: PhysiologyConfig = PhysiologyConfig(),
 ) -> float:
-    """Resolve one predator-prey contact event with realistic attack cost and biomass yield.
+    """Resolve one predator-prey contact event with energy-dependent power and ratio-based damage.
 
     Returns net energy gained by the predator (0.0 if predation fails).
     """
@@ -124,15 +131,23 @@ def resolve_predation(
     attack_cost = min(predator_state.energy * 0.20, 0.012 + 0.014 * size_ratio)
     predator_state.energy = max(0.0, predator_state.energy - attack_cost)
 
-    attack_power = predator_size * (1.0 + predator_trait)
-    defense_power = prey_size * (1.1 + 0.4 * prey_armor)
+    attack_power = predator_size * (1.0 + predator_trait) * _energy_combat_factor(predator_state.energy)
+    defense_power = prey_size * (1.1 + 0.4 * prey_armor) * _energy_combat_factor(prey_state.energy)
     if attack_power <= defense_power:
         return 0.0
 
-    damage = 0.25 * (1.0 - 0.5 * min(1.0, max(0.0, prey_armor)))
+    # Damage scales with attack/defense power ratio; overwhelming size/power consumes prey completely
+    power_ratio = attack_power / max(1e-6, defense_power)
+    damage = min(1.0, max(0.15, 0.22 + 0.55 * (power_ratio - 1.0)))
     prey_state.integrity = max(0.0, prey_state.integrity - damage)
-    # Energy gained scales with both prey's stored energy and physical biomass
-    stolen = min(prey_state.energy * 0.60, 0.55)
-    prey_state.energy = max(0.0, prey_state.energy - stolen)
-    biomass_yield = 0.08 * min(3.0, max(0.2, prey_size)) * (damage / 0.25)
+
+    if prey_state.integrity <= 0.0:
+        stolen = prey_state.energy
+        prey_state.energy = 0.0
+        biomass_yield = 0.14 * min(3.0, max(0.2, prey_size))
+    else:
+        stolen = min(prey_state.energy * 0.60, 0.55) * min(1.0, damage / 0.30)
+        prey_state.energy = max(0.0, prey_state.energy - stolen)
+        biomass_yield = 0.08 * min(3.0, max(0.2, prey_size)) * (damage / 0.25)
+
     return predator_state.consume_nutrient(stolen + biomass_yield, phys_cfg)
