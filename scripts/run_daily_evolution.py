@@ -68,6 +68,7 @@ class DailyOrganism:
     adapter: SensoryAdapter
     state: HomeostaticState
     recent_forage: float = 0.0
+    predation_cooldown: int = 0
 
 
 def _build_organism(
@@ -453,6 +454,9 @@ def run_daily_cycle(
 
             for i in range(len(next_orgs)):
                 pred = next_orgs[i]
+                if pred.predation_cooldown > 0:
+                    pred.predation_cooldown -= 1
+                    continue
                 if pred.genome.predation_trait < 0.35 or not pred.state.is_alive(phys_cfg):
                     continue
                 for j in range(len(next_orgs)):
@@ -472,6 +476,7 @@ def run_daily_cycle(
                             phys_cfg,
                         ) > 0.0:
                             predation_events_in_cycle += 1
+                            pred.predation_cooldown = 5
                             break
 
             next_orgs = [o for o in next_orgs if o.state.is_alive(phys_cfg)]
