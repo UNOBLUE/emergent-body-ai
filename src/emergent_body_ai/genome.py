@@ -58,6 +58,9 @@ class Genome:
     appendage_development: float = 0.0
     head_specialization: float = 0.2
     trunk_specialization: float = 0.2
+    lifespan_scale: float = 1.0
+    reproductive_investment: float = 1.0
+    mutation_rate_modifier: float = 1.0
 
     @classmethod
     def random(
@@ -100,6 +103,9 @@ class Genome:
             output_weights=output_weights,
             basal_metabolism_scale=rng.uniform(0.85, 1.15),
             plasticity_enabled=plasticity_enabled,
+            lifespan_scale=rng.uniform(0.85, 1.15),
+            reproductive_investment=rng.uniform(0.90, 1.10),
+            mutation_rate_modifier=rng.uniform(0.85, 1.15),
             learning_rate=rng.uniform(0.01, 0.15) if plasticity_enabled else 0.0,
             hebbian_coeff=rng.uniform(0.2, 1.2),
             oja_decay=rng.uniform(0.02, 0.25),
@@ -168,6 +174,9 @@ class Genome:
         child.thermo_sensitivity = maybe_pert(child.thermo_sensitivity, 0.1, 3.0, 0.2)
         child.contact_sensitivity = maybe_pert(child.contact_sensitivity, 0.1, 3.0, 0.2)
         child.basal_metabolism_scale = maybe_pert(child.basal_metabolism_scale, 0.6, 1.5, 0.05)
+        child.lifespan_scale = maybe_pert(child.lifespan_scale, 0.6, 1.8, 0.07)
+        child.reproductive_investment = maybe_pert(child.reproductive_investment, 0.75, 1.35, 0.05)
+        child.mutation_rate_modifier = maybe_pert(child.mutation_rate_modifier, 0.5, 1.8, 0.07)
 
         if mutate_plasticity and child.plasticity_enabled:
             child.learning_rate = maybe_pert(child.learning_rate, 0.0, 0.30, 0.02)
@@ -312,6 +321,9 @@ class Genome:
             "appendage_development": self.appendage_development,
             "head_specialization": self.head_specialization,
             "trunk_specialization": self.trunk_specialization,
+            "lifespan_scale": self.lifespan_scale,
+            "reproductive_investment": self.reproductive_investment,
+            "mutation_rate_modifier": self.mutation_rate_modifier,
         }
 
     @classmethod
@@ -353,6 +365,9 @@ class Genome:
             ),
             head_specialization=float(data.get("head_specialization", 0.2)),  # type: ignore[arg-type]
             trunk_specialization=float(data.get("trunk_specialization", 0.2)),  # type: ignore[arg-type]
+            lifespan_scale=float(data.get("lifespan_scale", 1.0)),  # type: ignore[arg-type]
+            reproductive_investment=float(data.get("reproductive_investment", 1.0)),  # type: ignore[arg-type]
+            mutation_rate_modifier=float(data.get("mutation_rate_modifier", 1.0)),  # type: ignore[arg-type]
         )
 
     def morphological_complexity(self) -> float:
@@ -385,6 +400,7 @@ class Genome:
             + 0.08 * self.desiccation_resistance
             + 0.05 * self.head_specialization
             + 0.04 * self.trunk_specialization
+            + 0.06 * max(0.0, self.lifespan_scale - 1.0)
         )
         return max(0.5, self.basal_metabolism_scale * (1.0 + size_cost + brain_cost + app_cost + trait_cost))
 

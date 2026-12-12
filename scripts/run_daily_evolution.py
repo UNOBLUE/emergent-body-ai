@@ -358,17 +358,32 @@ def run_daily_cycle(
                 )
 
                 morph_mult = org.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale
+                ind_max_age = phys_cfg.effective_max_age(
+                    body_size=org.body.effective_size,
+                    metabolic_multiplier=morph_mult,
+                    lifespan_scale=org.genome.lifespan_scale,
+                )
+                ind_repro_thresh = min(
+                    0.95,
+                    max(0.65, phys_cfg.reproduction_energy_threshold / max(0.75, org.genome.reproductive_investment)),
+                )
+                ind_repro_cost = min(
+                    0.55,
+                    max(0.25, phys_cfg.reproduction_cost * org.genome.reproductive_investment),
+                )
                 step_cfg = PhysiologyConfig(
                     optimal_energy=phys_cfg.optimal_energy,
                     optimal_temp=phys_cfg.optimal_temp,
                     optimal_integrity=phys_cfg.optimal_integrity,
                     max_energy=phys_cfg.max_energy + 0.25 * org.genome.trunk_specialization,
                     basal_metabolism=phys_cfg.basal_metabolism * morph_mult,
-                    max_age=phys_cfg.max_age,
-                    reproduction_energy_threshold=phys_cfg.reproduction_energy_threshold,
-                    reproduction_cost=phys_cfg.reproduction_cost,
+                    max_age=ind_max_age,
+                    reproduction_energy_threshold=ind_repro_thresh,
+                    reproduction_cost=ind_repro_cost,
                     thermal_transfer_rate=phys_cfg.thermal_transfer_rate,
                     integrity_recovery_rate=phys_cfg.integrity_recovery_rate,
+                    maturation_age=phys_cfg.maturation_age,
+                    min_reproduction_age=phys_cfg.min_reproduction_age,
                 )
                 org.state.step_metabolism(movement_cost=movement_cost, config=step_cfg)
                 ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
@@ -408,7 +423,7 @@ def run_daily_cycle(
                     cp.max_generation = max(cp.max_generation, offspring_state.generation)
                     child_genome = org.genome.mutate(
                         rng,
-                        mutation_rate=mut_rate,
+                        mutation_rate=min(0.45, mut_rate * org.genome.mutation_rate_modifier),
                         mutate_plasticity=True,
                         mutate_morphology=True,
                         mutate_neural_structure=True,
@@ -620,6 +635,22 @@ def run_daily_cycle(
     app_dist = dict(Counter(o.genome.appendage_type for o in organisms))
     zone_dist = dict(Counter(env.zone_at(o.body.x, o.body.y) for o in organisms))
     mean_growth_scale = round(sum(o.body.growth_scale for o in organisms) / len(organisms), 3) if organisms else 0.0
+    mean_lifespan_limit = (
+        round(
+            sum(
+                phys_cfg.effective_max_age(
+                    body_size=o.body.effective_size,
+                    metabolic_multiplier=o.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale,
+                    lifespan_scale=o.genome.lifespan_scale,
+                )
+                for o in organisms
+            )
+            / len(organisms),
+            1,
+        )
+        if organisms
+        else float(phys_cfg.max_age)
+    )
     predator_count = sum(1 for o in organisms if o.genome.predation_trait >= 0.35)
 
     # Dominant lineage & mutation highlights
@@ -688,6 +719,7 @@ def run_daily_cycle(
         "appendage_distribution": app_dist,
         "zone_distribution": zone_dist,
         "mean_growth_scale": mean_growth_scale,
+        "mean_lifespan_limit": mean_lifespan_limit,
         "predator_count": predator_count,
         "predation_events": predation_events_in_cycle,
         "dominant_lineage": dominant_lineage_desc,
@@ -825,7 +857,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}` (Stage `{ep.get('event_stage', 1)}`)\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
-        f"- **生息域分布 (海/浅瀬/陸)**: `{s.get('zone_distribution', {})}` (平均成長度: `{s.get('mean_growth_scale', 1.0)}`)\n"
+        f"- **生息域分布 (海/浅瀬/陸)**: `{s.get('zone_distribution', {})}` (平均成長度: `{s.get('mean_growth_scale', 1.0)}`, 平均寿命上限: `{s.get('mean_lifespan_limit', 450)}`)\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 4. 次回に向けた環境パラメータ\n"
         f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`, `max_population={ep.get('max_population', 40)}`\n"

@@ -23,6 +23,18 @@ class PhysiologyConfig:
     maturation_age: int = 80
     min_reproduction_age: int = 0
 
+    def effective_max_age(
+        self,
+        body_size: float = 1.0,
+        metabolic_multiplier: float = 1.0,
+        lifespan_scale: float = 1.0,
+    ) -> int:
+        """Compute individual lifespan from allometric body size, metabolic rate, and genetics."""
+        size_factor = min(1.5, max(0.75, 0.85 + 0.20 * body_size))
+        rate_factor = min(1.3, max(0.65, 1.0 / (0.60 + 0.40 * max(0.3, metabolic_multiplier))))
+        genetic_factor = min(2.0, max(0.5, lifespan_scale))
+        return max(50, int(round(self.max_age * size_factor * rate_factor * genetic_factor)))
+
 
 @dataclass
 class HomeostaticState:
