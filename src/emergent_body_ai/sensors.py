@@ -98,6 +98,78 @@ class BodySensors:
 
         return base + [nearest_lat, nearest_size_diff]
 
+    @staticmethod
+    def sense_with_remote(
+        body: SegmentedBody,
+        env: Environment2D,
+        state: HomeostaticState,
+        genome: Genome,
+        neighbors: Sequence[tuple[float, float, float]],
+        phys_cfg: PhysiologyConfig = PhysiologyConfig(),
+        vision_range: float = 12.0,
+    ) -> list[float]:
+        """Return 13-dimensional sensory vector adding remote vision/lateral-line cues.
+
+        Adds 4 remote channels:
+        [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_threat, remote_obstacle_ahead]
+        """
+        base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
+        cos_h = math.cos(body.heading)
+        sin_h = math.sin(body.heading)
+        vr2 = vision_range * vision_range
+
+        # 1-2: Nearest visible nutrient in forward/lateral egocentric frame
+        rem_nut_fwd = 0.0
+        rem_nut_lat = 0.0
+        best_nut_d2 = vr2
+        for n in env.nutrients:
+            dx = n.x - body.x
+            dy = n.y - body.y
+            d2 = dx * dx + dy * dy
+            if 1e-9 < d2 < best_nut_d2:
+                dist = math.sqrt(d2)
+                ux, uy = dx / dist, dy / dist
+                fwd = ux * cos_h + uy * sin_h
+                if fwd > -0.25:
+                    best_nut_d2 = d2
+                    prox = max(0.0, 1.0 - dist / vision_range)
+                    rem_nut_fwd = fwd * prox * genome.chemotaxis_sensitivity
+                    rem_nut_lat = (-ux * sin_h + uy * cos_h) * prox * genome.chemotaxis_sensitivity
+
+        # 3: Remote agent threat/prey cue in extended range
+        self_size = body.effective_size
+        rem_threat = 0.0
+        best_ag_d2 = vr2
+        for ox, oy, osize in neighbors:
+            dx = ox - body.x
+            dy = oy - body.y
+            d2 = dx * dx + dy * dy
+            if 1e-9 < d2 < best_ag_d2:
+                dist = math.sqrt(d2)
+                ux, uy = dx / dist, dy / dist
+                fwd = ux * cos_h + uy * sin_h
+                if fwd > -0.20:
+                    best_ag_d2 = d2
+                    prox = max(0.0, 1.0 - dist / vision_range)
+                    size_diff = max(-1.0, min(1.0, (osize - self_size) * 0.5))
+                    rem_threat = prox * size_diff
+
+        # 4: Remote obstacle ahead
+        rem_obs = 0.0
+        for obs in env.obstacles:
+            dx = obs.x - body.x
+            dy = obs.y - body.y
+            d2 = dx * dx + dy * dy
+            if 1e-9 < d2 < vr2:
+                dist = math.sqrt(d2)
+                ux, uy = dx / dist, dy / dist
+                fwd = ux * cos_h + uy * sin_h
+                if fwd > 0.40:
+                    prox = max(0.0, 1.0 - (dist - obs.radius) / vision_range)
+                    rem_obs = max(rem_obs, fwd * prox * genome.contact_sensitivity)
+
+        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs]
+
 
 @dataclass
 class SensoryAdapter:

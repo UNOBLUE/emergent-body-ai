@@ -101,11 +101,20 @@ def resolve_predation(
     prey_state: HomeostaticState,
     phys_cfg: PhysiologyConfig = PhysiologyConfig(),
 ) -> float:
-    """Resolve one predator-prey contact event. Returns energy gained by predator."""
+    """Resolve one predator-prey contact event with realistic attack cost and biomass yield.
+
+    Returns net energy gained by the predator (0.0 if predation fails).
+    """
     if predator_trait < 0.35:
         return 0.0
     if not (predator_state.is_alive(phys_cfg) and prey_state.is_alive(phys_cfg)):
         return 0.0
+
+    # Attacking larger prey requires more energy regardless of outcome
+    size_ratio = prey_size / max(0.2, predator_size)
+    attack_cost = min(predator_state.energy * 0.20, 0.012 + 0.014 * size_ratio)
+    predator_state.energy = max(0.0, predator_state.energy - attack_cost)
+
     attack_power = predator_size * (1.0 + predator_trait)
     defense_power = prey_size * (1.1 + 0.4 * prey_armor)
     if attack_power <= defense_power:
@@ -113,6 +122,8 @@ def resolve_predation(
 
     damage = 0.25 * (1.0 - 0.5 * min(1.0, max(0.0, prey_armor)))
     prey_state.integrity = max(0.0, prey_state.integrity - damage)
-    stolen = min(0.25, prey_state.energy * 0.5)
+    # Energy gained scales with both prey's stored energy and physical biomass
+    stolen = min(prey_state.energy * 0.60, 0.55)
     prey_state.energy = max(0.0, prey_state.energy - stolen)
-    return predator_state.consume_nutrient(stolen, phys_cfg)
+    biomass_yield = 0.08 * min(3.0, max(0.2, prey_size)) * (damage / 0.25)
+    return predator_state.consume_nutrient(stolen + biomass_yield, phys_cfg)

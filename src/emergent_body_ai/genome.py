@@ -46,6 +46,9 @@ class Genome:
     appendage_type: str = "none"
     predation_trait: float = 0.0
     desiccation_resistance: float = 0.2
+    tail_propulsion_ratio: float = 0.2
+    limb_articulation: float = 0.2
+    metamorphosis_shift: float = 0.0
 
     @classmethod
     def random(
@@ -200,6 +203,9 @@ class Genome:
             child.body_width = maybe_pert(child.body_width, 0.15, 0.60, 0.04)
             child.predation_trait = maybe_pert(child.predation_trait, 0.0, 1.0, 0.10)
             child.desiccation_resistance = maybe_pert(child.desiccation_resistance, 0.0, 1.0, 0.10)
+            child.tail_propulsion_ratio = maybe_pert(child.tail_propulsion_ratio, 0.0, 1.0, 0.08)
+            child.limb_articulation = maybe_pert(child.limb_articulation, 0.0, 1.0, 0.08)
+            child.metamorphosis_shift = maybe_pert(child.metamorphosis_shift, -0.5, 0.5, 0.06)
             if rng.random() < mutation_rate * 0.25:
                 child.appendage_type = rng.choice(APPENDAGE_TYPES)
 
@@ -275,6 +281,9 @@ class Genome:
             "appendage_type": self.appendage_type,
             "predation_trait": self.predation_trait,
             "desiccation_resistance": self.desiccation_resistance,
+            "tail_propulsion_ratio": self.tail_propulsion_ratio,
+            "limb_articulation": self.limb_articulation,
+            "metamorphosis_shift": self.metamorphosis_shift,
         }
 
     @classmethod
@@ -308,6 +317,9 @@ class Genome:
             appendage_type=str(data.get("appendage_type", "none")),
             predation_trait=float(data.get("predation_trait", 0.0)),  # type: ignore[arg-type]
             desiccation_resistance=float(data.get("desiccation_resistance", 0.2)),  # type: ignore[arg-type]
+            tail_propulsion_ratio=float(data.get("tail_propulsion_ratio", 0.2)),  # type: ignore[arg-type]
+            limb_articulation=float(data.get("limb_articulation", 0.2)),  # type: ignore[arg-type]
+            metamorphosis_shift=float(data.get("metamorphosis_shift", 0.0)),  # type: ignore[arg-type]
         )
 
     def morphological_complexity(self) -> float:

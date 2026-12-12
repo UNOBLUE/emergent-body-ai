@@ -20,6 +20,8 @@ class PhysiologyConfig:
     reproduction_cost: float = 0.40
     thermal_transfer_rate: float = 0.1
     integrity_recovery_rate: float = 0.002
+    maturation_age: int = 80
+    min_reproduction_age: int = 0
 
 
 @dataclass
@@ -77,9 +79,20 @@ class HomeostaticState:
         """Return False if energy/integrity depleted or lifespan exceeded."""
         return self.energy > 0.0 and self.integrity > 0.0 and self.age < config.max_age
 
+    def maturity(self, config: PhysiologyConfig = PhysiologyConfig()) -> float:
+        """Return somatic growth factor in [0.45, 1.0] as organism ages toward maturation."""
+        if config.maturation_age <= 0:
+            return 1.0
+        ratio = min(1.0, max(0.0, self.age / config.maturation_age))
+        return 0.45 + 0.55 * ratio
+
     def can_reproduce(self, config: PhysiologyConfig = PhysiologyConfig()) -> bool:
-        """Return True when the organism has surplus energy to reproduce."""
-        return self.is_alive(config) and self.energy >= config.reproduction_energy_threshold
+        """Return True when the organism has surplus energy and reached reproductive age."""
+        return (
+            self.is_alive(config)
+            and self.age >= config.min_reproduction_age
+            and self.energy >= config.reproduction_energy_threshold
+        )
 
     def spawn_offspring(
         self,
