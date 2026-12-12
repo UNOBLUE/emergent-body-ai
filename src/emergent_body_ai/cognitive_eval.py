@@ -1,0 +1,245 @@
+"""Cognitive emergence benchmarks: reversal learning ablation and goal-conflict resolution."""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Sequence
+
+from emergent_body_ai.body import SegmentedBody
+from emergent_body_ai.environment import Environment2D, EnvironmentConfig
+from emergent_body_ai.genome import Genome
+from emergent_body_ai.nervous_system import CTRNN
+from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
+from emergent_body_ai.sensors import BodySensors, SensoryAdapter
+
+
+def _step_agent(
+    genome: Genome,
+    body: SegmentedBody,
+    brain: CTRNN,
+    adapter: SensoryAdapter,
+    state: HomeostaticState,
+    env: Environment2D,
+    phys_cfg: PhysiologyConfig,
+    recent_forage: float,
+    apply_plasticity: bool,
+) -> float:
+    """Advance one organism for one tick and return updated recent_forage."""
+    raw = BodySensors.sense_with_social(body, env, state, genome, [], phys_cfg)
+    vec, _ = adapter.adapt(raw, genome.adaptation_rate)
+    deficit = max(0.0, phys_cfg.optimal_energy - state.energy)
+    nm = min(1.0, max(-1.0, deficit * 2.0 + genome.exploration_drive_bias - recent_forage * 2.5))
+
+    brain.step(vec, dt=0.1, neuromod_state=nm)
+    lm, rm = brain.motor_outputs(body.num_segments)
+    _, _, cost = body.step_physics(
+        lm,
+        rm,
+        muscle_strength=genome.muscle_strength,
+        viscosity=env.config.viscosity,
+        ground_friction=env.config.ground_friction,
+        gravity=env.config.gravity,
+        dt=0.1,
+    )
+    body.x, body.y = env.clamp_position(body.x, body.y)
+    state.step_metabolism(movement_cost=cost, config=phys_cfg)
+    ambient = env.temperature_at(body.x, body.y)
+    hazard = env.config.desiccation_hazard * (1.0 - 0.85 * genome.desiccation_resistance)
+    state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=phys_cfg)
+
+    foraged = env.forage(body.x, body.y, reach=1.3)
+    if foraged > 0.0:
+        state.consume_nutrient(foraged, config=phys_cfg)
+    new_recent_forage = 0.85 * recent_forage + (0.15 if foraged > 0.0 else 0.0)
+
+    if apply_plasticity:
+        drive = state.homeostatic_drive(phys_cfg)
+        modulator = (1.0 if foraged > 0.0 else 0.0) - drive
+        brain.apply_plasticity(modulator=modulator, dt=0.1)
+
+    return new_recent_forage
+
+
+def _run_reversal_trial(
+    genomes: Sequence[Genome],
+    seed: int,
+    phase_steps: int,
+    enable_plasticity: bool,
+) -> tuple[float, float]:
+    """Run reversal-learning trial; returns (post_reversal_mean_drive, survival_rate)."""
+    rng = random.Random(seed)
+    cfg = EnvironmentConfig(
+        max_nutrients=10,
+        nutrient_energy=0.38,
+        temp_gradient_x=-0.03,
+        viscosity=0.50,
+        ground_friction=0.35,
+        gravity=0.25,
+        desiccation_hazard=0.002,
+    )
+    phys_cfg = PhysiologyConfig(max_age=400, basal_metabolism=0.0020)
+    env = Environment2D(config=cfg)
+    env.spawn_nutrients(rng)
+
+    agents: list[tuple[Genome, SegmentedBody, CTRNN, SensoryAdapter, HomeostaticState, float]] = []
+    for g in genomes:
+        g_copy = g.copy()
+        if not enable_plasticity:
+            g_copy.plasticity_enabled = False
+        body = SegmentedBody(
+            x=rng.uniform(3.0, cfg.width - 3.0),
+            y=rng.uniform(3.0, cfg.height - 3.0),
+            heading=rng.uniform(0.0, 2.0 * math.pi),
+            num_segments=g_copy.num_segments,
+            segment_length=g_copy.segment_length,
+            body_width=g_copy.body_width,
+            appendage_type=g_copy.appendage_type,
+        )
+        agents.append(
+            (
+                g_copy,
+                body,
+                CTRNN(genome=g_copy),
+                SensoryAdapter(num_channels=g_copy.num_inputs),
+                HomeostaticState(),
+                0.0,
+            )
+        )
+
+    post_drives: list[float] = []
+    total_steps = phase_steps * 2
+    for step_idx in range(total_steps):
+        if step_idx == phase_steps:
+            env.shift_environment(
+                rng,
+                new_temp_gradient_x=0.03,
+                relocate_fraction=1.0,
+            )
+        env.spawn_nutrients(rng)
+        for idx, (g, body, brain, adapter, state, rf) in enumerate(agents):
+            if not state.is_alive(phys_cfg):
+                continue
+            new_rf = _step_agent(
+                g, body, brain, adapter, state, env, phys_cfg, rf, apply_plasticity=enable_plasticity
+            )
+            agents[idx] = (g, body, brain, adapter, state, new_rf)
+            if step_idx >= phase_steps and state.is_alive(phys_cfg):
+                post_drives.append(state.homeostatic_drive(phys_cfg))
+
+    alive = sum(1 for _, _, _, _, s, _ in agents if s.is_alive(phys_cfg))
+    survival = alive / max(1, len(agents))
+    mean_post_drive = sum(post_drives) / len(post_drives) if post_drives else 1.0
+    return mean_post_drive, survival
+
+
+def evaluate_reversal_learning(
+    genomes: Sequence[Genome],
+    seed: int = 42,
+    phase_steps: int = 40,
+) -> dict[str, float]:
+    """Compare post-reversal adaptation between plastic and plasticity-ablated clones."""
+    sample = list(genomes[:10])
+    if not sample:
+        return {
+            "reversal_post_drive_plastic": 1.0,
+            "reversal_post_drive_ablated": 1.0,
+            "reversal_learning_advantage": 0.0,
+            "reversal_survival_rate": 0.0,
+        }
+
+    drive_plastic, surv_plastic = _run_reversal_trial(
+        sample, seed=seed + 101, phase_steps=phase_steps, enable_plasticity=True
+    )
+    drive_ablated, _ = _run_reversal_trial(
+        sample, seed=seed + 101, phase_steps=phase_steps, enable_plasticity=False
+    )
+    return {
+        "reversal_post_drive_plastic": round(drive_plastic, 6),
+        "reversal_post_drive_ablated": round(drive_ablated, 6),
+        "reversal_learning_advantage": round(drive_ablated - drive_plastic, 6),
+        "reversal_survival_rate": round(surv_plastic, 4),
+    }
+
+
+def evaluate_goal_conflict(
+    genomes: Sequence[Genome],
+    seed: int = 42,
+    steps: int = 50,
+) -> dict[str, float]:
+    """Evaluate decision-making under competing hunger and thermal-stress goals."""
+    sample = list(genomes[:10])
+    if not sample:
+        return {
+            "goal_conflict_score": 0.0,
+            "goal_conflict_survival_rate": 0.0,
+        }
+
+    rng = random.Random(seed + 202)
+    cfg = EnvironmentConfig(
+        max_nutrients=8,
+        nutrient_energy=0.40,
+        base_temp=0.68,
+        temp_gradient_x=0.04,
+        viscosity=0.50,
+        ground_friction=0.35,
+        gravity=0.25,
+        desiccation_hazard=0.002,
+    )
+    phys_cfg = PhysiologyConfig(max_age=400, basal_metabolism=0.0020)
+    env = Environment2D(config=cfg)
+    env.spawn_nutrients(rng)
+
+    agents: list[tuple[Genome, SegmentedBody, CTRNN, SensoryAdapter, HomeostaticState, float]] = []
+    for g in sample:
+        g_copy = g.copy()
+        body = SegmentedBody(
+            x=cfg.width * 0.65,
+            y=rng.uniform(3.0, cfg.height - 3.0),
+            heading=rng.uniform(0.0, 2.0 * math.pi),
+            num_segments=g_copy.num_segments,
+            segment_length=g_copy.segment_length,
+            body_width=g_copy.body_width,
+            appendage_type=g_copy.appendage_type,
+        )
+        # Start hungry and mildly overheated so foraging and thermoregulation compete
+        state = HomeostaticState(energy=0.42, temperature=0.74, integrity=1.0)
+        agents.append(
+            (
+                g_copy,
+                body,
+                CTRNN(genome=g_copy),
+                SensoryAdapter(num_channels=g_copy.num_inputs),
+                state,
+                0.0,
+            )
+        )
+
+    drives: list[float] = []
+    for _ in range(steps):
+        env.spawn_nutrients(rng)
+        for idx, (g, body, brain, adapter, state, rf) in enumerate(agents):
+            if not state.is_alive(phys_cfg):
+                continue
+            new_rf = _step_agent(
+                g, body, brain, adapter, state, env, phys_cfg, rf, apply_plasticity=True
+            )
+            agents[idx] = (g, body, brain, adapter, state, new_rf)
+            if state.is_alive(phys_cfg):
+                drives.append(state.homeostatic_drive(phys_cfg))
+
+    alive = sum(1 for _, _, _, _, s, _ in agents if s.is_alive(phys_cfg))
+    survival = alive / max(1, len(agents))
+    mean_drive = sum(drives) / len(drives) if drives else 1.0
+    score = max(0.0, min(1.0, 1.0 - mean_drive)) * survival
+    return {
+        "goal_conflict_score": round(score, 6),
+        "goal_conflict_survival_rate": round(survival, 4),
+    }
+
+
+def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[str, float]:
+    """Run all cognitive benchmarks and merge metrics."""
+    rev = evaluate_reversal_learning(genomes, seed=seed)
+    conf = evaluate_goal_conflict(genomes, seed=seed)
+    return {**rev, **conf}

@@ -23,6 +23,7 @@ from emergent_body_ai.checkpoint import (
     load_checkpoint,
     save_checkpoint,
 )
+from emergent_body_ai.cognitive_eval import evaluate_cognitive_suite
 from emergent_body_ai.controller import (
     EnvironmentController,
     EnvironmentParameters,
@@ -76,6 +77,10 @@ def _build_organism(
     y: float,
     heading: float,
     state: HomeostaticState,
+    neural_states: list[float] | None = None,
+    plastic_weights: list[list[float]] | None = None,
+    eligibility_traces: list[list[float]] | None = None,
+    sensory_baseline: list[float] | None = None,
 ) -> DailyOrganism:
     return DailyOrganism(
         agent_id=agent_id,
@@ -90,8 +95,16 @@ def _build_organism(
             body_width=genome.body_width,
             appendage_type=genome.appendage_type,
         ),
-        brain=CTRNN(genome=genome),
-        adapter=SensoryAdapter(num_channels=genome.num_inputs),
+        brain=CTRNN(
+            genome=genome,
+            states=list(neural_states) if neural_states is not None else [],
+            plastic_weights=[list(r) for r in plastic_weights] if plastic_weights is not None else [],
+            eligibility_traces=[list(r) for r in eligibility_traces] if eligibility_traces is not None else [],
+        ),
+        adapter=SensoryAdapter(
+            num_channels=genome.num_inputs,
+            baseline=list(sensory_baseline) if sensory_baseline is not None else [],
+        ),
         state=state,
     )
 
@@ -214,7 +227,19 @@ def run_daily_cycle(
 
     if cp.organisms:
         organisms = [
-            _build_organism(s.agent_id, s.root_id, s.genome, s.x, s.y, s.heading, s.state)
+            _build_organism(
+                s.agent_id,
+                s.root_id,
+                s.genome,
+                s.x,
+                s.y,
+                s.heading,
+                s.state,
+                neural_states=s.neural_states,
+                plastic_weights=s.plastic_weights,
+                eligibility_traces=s.eligibility_traces,
+                sensory_baseline=s.sensory_baseline,
+            )
             for s in cp.organisms
         ]
     else:
@@ -409,6 +434,12 @@ def run_daily_cycle(
                 max_population=cp.env_params.max_population,
                 fitness_fn=lambda o: o.state.fitness_score(phys_cfg),
                 rng=rng,
+                lineage_fn=lambda o: o.root_id,
+                niche_fn=lambda o: (
+                    o.genome.appendage_type,
+                    o.genome.predation_trait >= 0.35,
+                    o.genome.num_segments,
+                ),
             )
             if 0 < len(organisms) < 5:
                 elite = archive.sample_genome(rng)
@@ -522,9 +553,27 @@ def run_daily_cycle(
         cp.total_epochs += 1
 
     unseen = _evaluate_unseen(organisms, seed=seed_base + cp.day_count)
+    cognitive = evaluate_cognitive_suite([o.genome for o in organisms], seed=seed_base + cp.day_count)
+    mean_plasticity = (
+        round(sum(o.brain.plasticity_magnitude() for o in organisms) / len(organisms), 6)
+        if organisms
+        else 0.0
+    )
     cp.day_count += 1
     cp.organisms = [
-        SavedOrganism(o.agent_id, o.body.x, o.body.y, o.body.heading, o.genome, o.state, root_id=o.root_id)
+        SavedOrganism(
+            o.agent_id,
+            o.body.x,
+            o.body.y,
+            o.body.heading,
+            o.genome,
+            o.state,
+            root_id=o.root_id,
+            neural_states=list(o.brain.states),
+            plastic_weights=[list(r) for r in o.brain.plastic_weights],
+            eligibility_traces=[list(r) for r in o.brain.eligibility_traces],
+            sensory_baseline=list(o.adapter.baseline),
+        )
         for o in organisms
     ]
     cp.archive = archive
@@ -607,6 +656,8 @@ def run_daily_cycle(
         "genetic_diversity": round(genetic_diversity([o.genome for o in organisms]), 6),
         "unseen_survival_rate": unseen["unseen_survival_rate"],
         "unseen_mean_drive": unseen["unseen_mean_drive"],
+        "mean_plasticity": mean_plasticity,
+        **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
     }
@@ -684,7 +735,10 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **MAP-Elites カバレッジ** | {_delta_str(s, prev, 'map_elites_coverage', 4)} |\n"
         f"| **遺伝的多様性** | {_delta_str(s, prev, 'genetic_diversity', 4)} |\n"
         f"| **未知環境 生存率** | {_delta_str(s, prev, 'unseen_survival_rate', 3)} |\n"
-        f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n\n"
+        f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n"
+        f"| **平均シナプス可塑性変化** | {_delta_str(s, prev, 'mean_plasticity', 4)} |\n"
+        f"| **逆転学習 学習優位性 (ΔDrive)** | {_delta_str(s, prev, 'reversal_learning_advantage', 4)} |\n"
+        f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回\n"
