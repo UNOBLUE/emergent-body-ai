@@ -328,9 +328,17 @@ def run_daily_cycle(
                 gy = min(4, max(0, int((org.body.y / env.config.height) * 5)))
                 visited_cells.add((gx, gy))
 
-                neighbors = [(nx, ny, nsize) for nid, _, nx, ny, nsize in positions if nid != org.agent_id]
+                ox, oy = org.body.x, org.body.y
+                neighbors = [
+                    (nx, ny, nsize)
+                    for nid, _, nx, ny, nsize in positions
+                    if nid != org.agent_id and abs(nx - ox) <= 18.0 and abs(ny - oy) <= 18.0
+                ]
                 kin_nearby = any(
-                    rid == org.root_id and math.hypot(nx - org.body.x, ny - org.body.y) <= 2.0
+                    rid == org.root_id
+                    and abs(nx - ox) <= 2.0
+                    and abs(ny - oy) <= 2.0
+                    and math.hypot(nx - ox, ny - oy) <= 2.0
                     for nid, rid, nx, ny, _ in positions
                     if nid != org.agent_id
                 )
@@ -465,7 +473,9 @@ def run_daily_cycle(
                     prey = next_orgs[j]
                     if not prey.state.is_alive(phys_cfg):
                         continue
-                    if math.hypot(pred.body.x - prey.body.x, pred.body.y - prey.body.y) <= 1.1:
+                    dx = pred.body.x - prey.body.x
+                    dy = pred.body.y - prey.body.y
+                    if abs(dx) <= 1.1 and abs(dy) <= 1.1 and dx * dx + dy * dy <= 1.21:
                         if resolve_predation(
                             pred.body.effective_size * (1.0 + 0.20 * pred.genome.head_specialization),
                             pred.genome.predation_trait,
@@ -593,6 +603,8 @@ def run_daily_cycle(
             mean_plasticity=round(
                 sum(o.brain.plasticity_magnitude() for o in organisms) / len(organisms), 6
             ) if organisms else 0.0,
+            occupied_zones=len({env.zone_at(o.body.x, o.body.y) for o in organisms}) if organisms else 0,
+            trophic_guild_count=len({trophic_guild(o.genome.predation_trait) for o in organisms}) if organisms else 0,
         )
         analysis = EvolutionStateEstimator.analyze(evo_state, prev_evo_state)
         regimes_seen.append(analysis.regime)
@@ -862,7 +874,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         + "\n"
         f"## 3. 進化サマリー\n"
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
-        f"- **生存個体数 / 累計出生数 / 最大世代**: `{s['population']}` / `{s['total_births']}` / `{s['max_generation']}`\n"
+        f"- **生存個体数 / 個体数上限 / 累計出生数 / 最大世代**: `{s['population']}` / `{ep.get('max_population', 40)}` / `{s['total_births']}` / `{s['max_generation']}`\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}` (Stage `{ep.get('event_stage', 1)}`)\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
@@ -875,7 +887,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"### メール返信による指示方法\n"
         f"このメールにそのまま返信すると、次回の自動実行で指示が反映されます：\n"
         f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `大酸化` / `気候変動` / `干潟` / `植物上陸` / `さらに変化` / `イベント解除`\n"
-        f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖` / `海洋時代`\n"
+        f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖` / `個体数増` / `個体数減` / `海洋時代`\n"
         f"- 制御モード: `適応` / `固定` / `ランダム`\n"
     )
 

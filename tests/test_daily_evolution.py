@@ -10,9 +10,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from emergent_body_ai.checkpoint import EvolutionCheckpoint, load_checkpoint, save_checkpoint
 from emergent_body_ai.controller import (
+    MAX_NUTRIENTS_CAP,
+    MAX_POPULATION_CAP,
     EnvironmentController,
     EnvironmentParameters,
     apply_macro_event,
+    compute_dynamic_carrying_capacity,
     recommend_macro_event,
 )
 from emergent_body_ai.genome import Genome
@@ -278,3 +281,123 @@ def test_dynamic_max_population_adjustment() -> None:
     d_inc = parse_directive_text("個体数を増やして下さい", source="email")
     assert d_inc.max_pop_delta == 10
     assert apply_directive_to_params(EnvironmentParameters(max_population=40), d_inc).max_population == 50
+
+
+def test_ecosystem_and_niche_driven_dynamic_carrying_capacity() -> None:
+    rng = random.Random(109)
+    ctrl = EnvironmentController(strategy="adaptive")
+
+    # 1. Backward compatibility with legacy checkpoints missing new EvolutionState fields
+    legacy = EvolutionState(
+        epoch=80,
+        population=95,
+        births_in_epoch=120,
+        mean_fitness=0.9,
+        mean_drive=0.06,
+        genetic_diversity=1.15,
+        morphological_diversity=0.6,
+        mean_complexity=1.8,
+        map_elites_coverage=0.56,
+        spatial_coverage=0.80,
+        mean_plasticity=0.025,
+    )
+    assert legacy.occupied_zones == 1
+    assert legacy.trophic_guild_count == 1
+
+    # 2. Niche colonization & trophic depth expand carrying capacity past the old 95/100 ceiling
+    rich_params = EnvironmentParameters(
+        max_population=95,
+        max_nutrients=70,
+        nutrient_energy=0.60,
+        active_event="oxygen_surge",
+        metabolic_efficiency_scale=0.80,
+    )
+    cap_1z = compute_dynamic_carrying_capacity(rich_params, legacy)
+    assert cap_1z > 95
+    assert cap_1z <= MAX_POPULATION_CAP
+
+    state_2z = EvolutionState(
+        epoch=80,
+        population=95,
+        births_in_epoch=120,
+        mean_fitness=0.9,
+        mean_drive=0.06,
+        genetic_diversity=1.15,
+        morphological_diversity=0.6,
+        mean_complexity=1.8,
+        map_elites_coverage=0.56,
+        spatial_coverage=0.80,
+        mean_plasticity=0.025,
+        occupied_zones=2,
+        trophic_guild_count=1,
+    )
+    cap_2z = compute_dynamic_carrying_capacity(rich_params, state_2z)
+    assert cap_2z > cap_1z
+
+    state_3z_3g = EvolutionState(
+        epoch=80,
+        population=95,
+        births_in_epoch=120,
+        mean_fitness=0.9,
+        mean_drive=0.06,
+        genetic_diversity=1.15,
+        morphological_diversity=0.6,
+        mean_complexity=1.8,
+        map_elites_coverage=0.56,
+        spatial_coverage=0.80,
+        mean_plasticity=0.025,
+        occupied_zones=3,
+        trophic_guild_count=3,
+    )
+    cap_3z_3g = compute_dynamic_carrying_capacity(rich_params, state_3z_3g)
+    assert cap_3z_3g > cap_2z
+
+    # Saturation + multi-zone niche expansion raises both max_population (+6) and max_nutrients (+2)
+    analysis = EvolutionStateEstimator.analyze(state_2z, legacy)
+    proposed = ctrl.propose(rich_params, state_2z, analysis, rng)
+    assert proposed.max_population == 101
+    assert proposed.max_nutrients == 72
+
+    # 3. Stress & harsh macro-events contract carrying capacity smoothly
+    snowball_params = EnvironmentParameters(
+        max_population=180,
+        max_nutrients=80,
+        nutrient_energy=0.50,
+        active_event="snowball_earth",
+    )
+    stressed_state = EvolutionState(
+        epoch=90,
+        population=160,
+        births_in_epoch=30,
+        mean_fitness=0.6,
+        mean_drive=0.45,
+        genetic_diversity=0.6,
+        morphological_diversity=0.5,
+        mean_complexity=1.5,
+        map_elites_coverage=0.5,
+        spatial_coverage=0.6,
+        mean_plasticity=0.02,
+        occupied_zones=2,
+        trophic_guild_count=2,
+    )
+    stress_analysis = EvolutionStateEstimator.analyze(stressed_state, state_2z)
+    contracted = ctrl.propose(snowball_params, stressed_state, stress_analysis, rng)
+    assert contracted.max_population < 180
+
+    # 4. Expansionary macro-events preserve/expand already high capacity instead of resetting to 65
+    high_base = EnvironmentParameters(max_population=120, max_nutrients=80)
+    assert apply_macro_event(high_base, "cambrian_explosion").max_population == 135
+    assert apply_macro_event(high_base, "oxygen_surge").max_population == 135
+    assert apply_macro_event(high_base, "snowball_earth").max_population < 120
+
+    # 5. Mail directives can adjust population & nutrients above 100 up to safe caps
+    d_pop = parse_directive_text("個体数増", source="email")
+    d_food = parse_directive_text("栄養増", source="email")
+    p_after_pop = apply_directive_to_params(EnvironmentParameters(max_population=110), d_pop)
+    p_after_food = apply_directive_to_params(EnvironmentParameters(max_nutrients=105), d_food)
+    assert p_after_pop.max_population == 120
+    assert p_after_food.max_nutrients == 109
+    p_capped = apply_directive_to_params(EnvironmentParameters(max_population=MAX_POPULATION_CAP), d_pop)
+    assert p_capped.max_population == MAX_POPULATION_CAP
+    p_food_capped = apply_directive_to_params(EnvironmentParameters(max_nutrients=MAX_NUTRIENTS_CAP), d_food)
+    assert p_food_capped.max_nutrients == MAX_NUTRIENTS_CAP

@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from emergent_body_ai.environment import EnvironmentConfig
 from emergent_body_ai.state_estimator import EvolutionAnalysis, EvolutionState
 
+MIN_POPULATION_CAP = 18
+MAX_POPULATION_CAP = 260
+MAX_NUTRIENTS_CAP = 160
+
 
 @dataclass(frozen=True)
 class EnvironmentParameters:
@@ -118,7 +122,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
         return EnvironmentParameters(
             base_temp=0.52,
             temp_gradient_x=0.018 + 0.002 * (st - 1),
-            max_nutrients=min(100, max(22 + 12 * (st - 1), params.max_nutrients + 6 * st)),
+            max_nutrients=min(MAX_NUTRIENTS_CAP, max(22 + 12 * (st - 1), params.max_nutrients + 6 * st)),
             nutrient_energy=min(0.70, 0.50 + 0.06 * (st - 1)),
             viscosity=params.viscosity,
             ground_friction=params.ground_friction,
@@ -128,7 +132,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             event_stage=st,
             mutation_rate_boost=1.6 + 0.4 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=min(100, 65 + 15 * (st - 1)),
+            max_population=min(MAX_POPULATION_CAP, max(65 + 15 * (st - 1), params.max_population + 15 * st)),
         )
     if event_name == "snowball_earth":
         return EnvironmentParameters(
@@ -144,7 +148,13 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             event_stage=st,
             mutation_rate_boost=1.25 + 0.15 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=max(18, 32 - 4 * (st - 1)),
+            max_population=max(
+                MIN_POPULATION_CAP,
+                min(
+                    int(round(params.max_population * (0.70 - 0.08 * (st - 1)))),
+                    max(MIN_POPULATION_CAP, 90 - 15 * (st - 1)),
+                ),
+            ),
         )
     if event_name == "meteor_impact":
         return EnvironmentParameters(
@@ -166,7 +176,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
         return EnvironmentParameters(
             base_temp=0.52,
             temp_gradient_x=params.temp_gradient_x,
-            max_nutrients=min(100, max(48 + 12 * (st - 1), params.max_nutrients + 6)),
+            max_nutrients=min(MAX_NUTRIENTS_CAP, max(48 + 12 * (st - 1), params.max_nutrients + 6)),
             nutrient_energy=min(0.75, 0.60 + 0.06 * (st - 1)),
             viscosity=params.viscosity,
             ground_friction=params.ground_friction,
@@ -178,7 +188,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             metabolic_efficiency_scale=max(0.55, round(0.80 - 0.10 * (st - 1), 2)),
             environment_volatility=0.0,
             obstacle_count=params.obstacle_count,
-            max_population=min(100, 65 + 15 * (st - 1)),
+            max_population=min(MAX_POPULATION_CAP, max(65 + 15 * (st - 1), params.max_population + 15 * st)),
         )
     if event_name == "climate_oscillation":
         return EnvironmentParameters(
@@ -196,7 +206,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             metabolic_efficiency_scale=1.0,
             environment_volatility=1.0 + 0.5 * (st - 1),
             obstacle_count=params.obstacle_count,
-            max_population=min(80, 50 + 5 * (st - 1)),
+            max_population=min(MAX_POPULATION_CAP, max(50 + 5 * (st - 1), params.max_population)),
         )
     if event_name == "tidal_shallows":
         return EnvironmentParameters(
@@ -214,13 +224,13 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
             obstacle_count=max(3 + st, params.obstacle_count),
-            max_population=min(80, 55 + 5 * (st - 1)),
+            max_population=min(MAX_POPULATION_CAP, max(55 + 5 * (st - 1), params.max_population + 8 * st)),
         )
     if event_name == "terrestrial_bloom":
         return EnvironmentParameters(
             base_temp=0.54,
             temp_gradient_x=params.temp_gradient_x,
-            max_nutrients=min(100, max(45 + 10 * (st - 1), params.max_nutrients)),
+            max_nutrients=min(MAX_NUTRIENTS_CAP, max(45 + 10 * (st - 1), params.max_nutrients)),
             nutrient_energy=min(0.65, 0.50 + 0.05 * (st - 1)),
             viscosity=max(0.20, 0.30 - 0.04 * (st - 1)),
             ground_friction=min(0.85, 0.70 + 0.06 * (st - 1)),
@@ -232,7 +242,7 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
             metabolic_efficiency_scale=1.0,
             environment_volatility=0.0,
             obstacle_count=max(4 + st, params.obstacle_count),
-            max_population=min(90, 60 + 10 * (st - 1)),
+            max_population=min(MAX_POPULATION_CAP, max(60 + 10 * (st - 1), params.max_population + 12 * st)),
         )
     return EnvironmentParameters(
         base_temp=0.5,
@@ -255,6 +265,40 @@ def apply_macro_event(params: EnvironmentParameters, event_name: str, stage: int
 
 def _clamp(val: float, low: float, high: float) -> float:
     return min(high, max(low, val))
+
+
+def compute_dynamic_carrying_capacity(
+    current: EnvironmentParameters,
+    state: EvolutionState,
+) -> int:
+    """Compute target carrying capacity from resources, niche colonization, trophic depth, and stress."""
+    resource_base = 20.0 + current.max_nutrients * current.nutrient_energy * 2.2
+    efficiency_factor = 1.0 + 0.35 * max(0.0, 1.0 - current.metabolic_efficiency_scale)
+    zone_bonus = max(0, state.occupied_zones - 1) * 18.0
+    trophic_bonus = max(0, state.trophic_guild_count - 1) * 12.0
+    coverage_bonus = (
+        24.0 * _clamp(state.spatial_coverage, 0.0, 1.0)
+        + 28.0 * _clamp(state.map_elites_coverage, 0.0, 1.0)
+    )
+    raw_cap = resource_base * efficiency_factor + zone_bonus + trophic_bonus + coverage_bonus
+
+    fill_ratio = state.population / max(1, current.max_population)
+    if (
+        fill_ratio >= 0.88
+        and state.mean_drive <= 0.16
+        and state.births_in_epoch >= max(8, int(current.max_population * 0.15))
+    ):
+        raw_cap += 12.0
+
+    if state.mean_drive > 0.25:
+        raw_cap -= (state.mean_drive - 0.25) * 60.0
+
+    if current.active_event == "meteor_impact":
+        raw_cap *= 0.55
+    elif current.active_event == "snowball_earth":
+        raw_cap *= 0.70
+
+    return int(_clamp(round(raw_cap), 25, MAX_POPULATION_CAP))
 
 
 @dataclass
@@ -295,7 +339,7 @@ class EnvironmentController:
             return EnvironmentParameters(
                 base_temp=current.base_temp,
                 temp_gradient_x=round(current.temp_gradient_x * 0.7, 4),
-                max_nutrients=min(75, current.max_nutrients + 4),
+                max_nutrients=min(MAX_NUTRIENTS_CAP, current.max_nutrients + 4),
                 nutrient_energy=min(0.60, round(current.nutrient_energy + 0.05, 3)),
                 viscosity=min(0.85, round(current.viscosity + 0.1, 3)),
                 ground_friction=max(0.0, round(current.ground_friction - 0.15, 3)),
@@ -307,7 +351,7 @@ class EnvironmentController:
                 metabolic_efficiency_scale=min(1.0, current.metabolic_efficiency_scale) if keep_event else 1.0,
                 environment_volatility=current.environment_volatility if keep_event else 0.0,
                 obstacle_count=max(0, current.obstacle_count - 3),
-                max_population=min(95, current.max_population + 5),
+                max_population=min(MAX_POPULATION_CAP, current.max_population + 5),
             )
 
         if analysis.regime in ("stagnant", "converged"):
@@ -330,27 +374,43 @@ class EnvironmentController:
                 metabolic_efficiency_scale=current.metabolic_efficiency_scale,
                 environment_volatility=current.environment_volatility,
                 obstacle_count=next_obs,
-                max_population=min(95, current.max_population + 4),
+                max_population=min(MAX_POPULATION_CAP, current.max_population + 4),
             )
 
-        # Thriving: adjust carrying capacity dynamically toward nutrient-supported level
+        # Thriving: adjust carrying capacity dynamically from resources and niche colonization
         mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
         next_obs = current.obstacle_count
         if state.spatial_coverage >= 0.75 and current.obstacle_count < 8:
             next_obs = min(8, current.obstacle_count + 2)
         elif state.mean_drive > 0.18 and current.obstacle_count > 0:
             next_obs = max(0, current.obstacle_count - 1)
-        target_cap = int(_clamp(20 + current.max_nutrients * current.nutrient_energy * 2.2, 25, 95))
+
+        target_cap = compute_dynamic_carrying_capacity(current, state)
+        fill_ratio = state.population / max(1, current.max_population)
         if current.max_population < target_cap:
-            next_cap = min(target_cap, current.max_population + 4)
+            step_up = 6 if (fill_ratio >= 0.88 and state.mean_drive <= 0.16) else 4
+            next_cap = min(target_cap, current.max_population + step_up)
         elif current.max_population > target_cap:
-            next_cap = max(target_cap, current.max_population - 3)
+            step_down = 5 if current.active_event in ("snowball_earth", "meteor_impact") else 3
+            next_cap = max(target_cap, current.max_population - step_down)
         else:
             next_cap = current.max_population
+
+        next_nutrients = current.max_nutrients
+        if (
+            next_cap > current.max_population
+            and fill_ratio >= 0.88
+            and state.mean_drive <= 0.16
+            and (state.occupied_zones >= 2 or state.map_elites_coverage >= 0.50)
+            and current.active_event not in ("snowball_earth", "meteor_impact")
+            and current.max_nutrients < int(next_cap * 0.75)
+        ):
+            next_nutrients = min(MAX_NUTRIENTS_CAP, current.max_nutrients + 2)
+
         return EnvironmentParameters(
             base_temp=current.base_temp,
             temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.003, 0.003), -0.022, 0.022), 4),
-            max_nutrients=current.max_nutrients,
+            max_nutrients=next_nutrients,
             nutrient_energy=current.nutrient_energy,
             viscosity=max(0.45, round(current.viscosity - (0.015 if mature_marine else 0.0), 3)),
             ground_friction=min(0.50, round(current.ground_friction + (0.015 if mature_marine else 0.0), 3)),
