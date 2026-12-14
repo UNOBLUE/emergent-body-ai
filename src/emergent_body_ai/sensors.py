@@ -111,7 +111,7 @@ class BodySensors:
         """Return 13-dimensional sensory vector adding remote vision/lateral-line cues.
 
         Adds 4 remote channels:
-        [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_threat, remote_obstacle_ahead]
+        [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_lateral_threat, remote_obstacle_ahead]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -136,10 +136,11 @@ class BodySensors:
                     rem_nut_fwd = fwd * prox * genome.chemotaxis_sensitivity
                     rem_nut_lat = (-ux * sin_h + uy * cos_h) * prox * genome.chemotaxis_sensitivity
 
-        # 3: Remote agent threat/prey cue in extended range
+        # 3: Remote agent signed lateral threat/prey steering cue in extended range
         self_size = body.effective_size
         rem_threat = 0.0
         best_ag_d2 = vr2
+        pred_bias = -0.35 if genome.predation_trait >= 0.35 else 0.15
         for ox, oy, osize in neighbors:
             dx = ox - body.x
             dy = oy - body.y
@@ -151,8 +152,11 @@ class BodySensors:
                 if fwd > -0.20:
                     best_ag_d2 = d2
                     prox = max(0.0, 1.0 - dist / vision_range)
-                    size_diff = max(-1.0, min(1.0, (osize - self_size) * 0.5))
-                    rem_threat = prox * size_diff
+                    lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
+                    valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
+                    # Threat (>0) on left (+lat) -> +val (steer right/away)
+                    # Prey (<0) on left (+lat) -> -val (steer left/toward)
+                    rem_threat = prox * lat * valence
 
         # 4: Remote obstacle ahead
         rem_obs = 0.0

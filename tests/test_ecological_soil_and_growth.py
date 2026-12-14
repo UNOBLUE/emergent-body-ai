@@ -269,6 +269,100 @@ def test_remote_sensors_and_spatial_biomes() -> None:
     assert vec[12] > 0.0
 
 
+def test_patchy_nutrients_finite_regen_and_signed_remote_threat() -> None:
+    rng = random.Random(202)
+    # 1. Finite regeneration budget per step & spatial clustering in patchy mode
+    patch_cfg = EnvironmentConfig(
+        width=80.0,
+        height=50.0,
+        max_nutrients=50,
+        spatial_biomes=True,
+        patchy_nutrients=True,
+        patch_radius=4.0,
+        nutrient_regen_rate=0.06,
+    )
+    patch_env = Environment2D(config=patch_cfg)
+    patch_env.spawn_nutrients(rng)
+    assert 1 <= len(patch_env.nutrients) <= 4  # 6% of 50 = 3
+
+    patch_env.spawn_nutrients(rng, max_spawn=50)
+    assert len(patch_env.nutrients) == 50
+
+    uniform_env = Environment2D(
+        config=EnvironmentConfig(width=80.0, height=50.0, max_nutrients=50, spatial_biomes=True, patchy_nutrients=False)
+    )
+    uniform_env.spawn_nutrients(random.Random(202))
+
+    def mean_nn_dist(pts: list[NutrientSource]) -> float:
+        dists = []
+        for i, a in enumerate(pts):
+            best = min(math.hypot(a.x - b.x, a.y - b.y) for j, b in enumerate(pts) if i != j)
+            dists.append(best)
+        return sum(dists) / len(dists)
+
+    assert mean_nn_dist(patch_env.nutrients) < mean_nn_dist(uniform_env.nutrients)
+
+    centers_before = {k: list(v) for k, v in patch_env.patch_centers.items()}
+    patch_env.relocate_nutrient_patches(rng, fraction=1.0)
+    assert any(patch_env.patch_centers[k] != centers_before[k] for k in centers_before)
+
+    # 2. Signed lateral remote cue differentiates left vs right prey/predator
+    body = SegmentedBody(x=10.0, y=10.0, heading=0.0, num_segments=4, body_width=0.25)
+    state = HomeostaticState()
+    pred_genome = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    pred_genome.predation_trait = 0.80
+    vec_prey_left = BodySensors.sense_with_remote(body, patch_env, state, pred_genome, neighbors=[(14.0, 12.0, 0.8)])
+    vec_prey_right = BodySensors.sense_with_remote(body, patch_env, state, pred_genome, neighbors=[(14.0, 8.0, 0.8)])
+    assert vec_prey_left[11] < 0.0
+    assert vec_prey_right[11] > 0.0
+    assert math.isclose(vec_prey_left[11], -vec_prey_right[11], abs_tol=1e-6)
+
+    herb_genome = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    herb_genome.predation_trait = 0.0
+    vec_pred_left = BodySensors.sense_with_remote(body, patch_env, state, herb_genome, neighbors=[(14.0, 12.0, 2.5)])
+    vec_pred_right = BodySensors.sense_with_remote(body, patch_env, state, herb_genome, neighbors=[(14.0, 8.0, 2.5)])
+    assert vec_pred_left[11] > 0.0
+    assert vec_pred_right[11] < 0.0
+
+
+def test_physics_discourages_rigid_circling_and_reports_purposeful_metrics(tmp_path: Path) -> None:
+    from run_daily_evolution import _format_daily_report
+
+    # Undulating swimmer travels farther and spends less cost per distance than rigidly curved swimmer
+    undul = SegmentedBody(x=0.0, y=0.0, heading=0.0, num_segments=4)
+    rigid = SegmentedBody(x=0.0, y=0.0, heading=0.0, num_segments=4)
+    cost_undul = 0.0
+    cost_rigid = 0.0
+    for tick in range(30):
+        phase = math.sin(tick * 0.6)
+        _, _, cu = undul.step_physics(
+            [0.85 if phase > 0 else 0.15] * 3,
+            [0.15 if phase > 0 else 0.85] * 3,
+            viscosity=0.45,
+        )
+        _, _, cr = rigid.step_physics([0.95] * 3, [0.05] * 3, viscosity=0.45)
+        cost_undul += cu
+        cost_rigid += cr
+
+    net_undul = math.hypot(undul.x, undul.y)
+    net_rigid = math.hypot(rigid.x, rigid.y)
+    assert net_undul > net_rigid * 1.5
+    assert (cost_undul / max(1e-6, net_undul)) < (cost_rigid / max(1e-6, net_rigid))
+
+    # Daily cycle produces purposeful motion metrics and formats them into report
+    cp_path = tmp_path / "cp_purpose.json"
+    res = run_daily_cycle(checkpoint_path=cp_path, epochs=2, epoch_steps=20, seed_base=61)
+    summary = res["summary"]
+    assert 0.0 <= float(summary["motion_straightness"]) <= 1.0  # type: ignore[arg-type]
+    assert -1.0 <= float(summary["foraging_alignment"]) <= 1.0  # type: ignore[arg-type]
+    assert float(summary["steering_gain"]) >= 0.0  # type: ignore[arg-type]
+
+    report = _format_daily_report(res, "2026-12-14")
+    assert "移動 直進度" in report
+    assert "目標追跡度" in report
+    assert "操舵応答度" in report
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)

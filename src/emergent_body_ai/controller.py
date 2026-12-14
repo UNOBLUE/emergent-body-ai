@@ -62,6 +62,9 @@ class EnvironmentParameters:
             desiccation_hazard=self.desiccation_hazard,
             obstacle_count=self.obstacle_count,
             spatial_biomes=base.spatial_biomes,
+            patchy_nutrients=base.patchy_nutrients,
+            patch_radius=base.patch_radius,
+            nutrient_regen_rate=base.nutrient_regen_rate,
         )
 
     def to_dict(self) -> dict[str, object]:

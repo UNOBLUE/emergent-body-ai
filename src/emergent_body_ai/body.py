@@ -129,16 +129,18 @@ class SegmentedBody:
             propulsion_mult = fluid_efficiency * land_penalty
             gravity_drag = 1.0
 
+        mean_angle = angle_sum / max(1, num_joints)
+        bend_ratio = min(1.0, abs(mean_angle) / max_angle)
+        streamline_factor = 1.0 - 0.35 * bend_ratio
         scale_power = 0.75 + 0.25 * self.growth_scale
         forward_speed = (
-            (undulation_rate * 2.8 + active_effort * 0.25 + app_thrust * 0.20)
+            (undulation_rate * 2.9 + active_effort * 0.25 * streamline_factor + app_thrust * 0.20)
             * muscle_strength
             * scale_power
             * propulsion_mult
             * gravity_drag
         )
-        mean_angle = angle_sum / max(1, num_joints)
-        turn_rate = (mean_angle * 1.4 + appendage_turn_bonus) / max(0.35, safe_visc)
+        turn_rate = (mean_angle * 0.85 + appendage_turn_bonus) / (0.65 + 0.45 * safe_visc)
 
         self.heading = (self.heading + turn_rate * dt) % (2.0 * math.pi)
         dx = math.cos(self.heading) * forward_speed * dt * 10.0
@@ -148,9 +150,15 @@ class SegmentedBody:
         step_dist = math.hypot(dx, dy)
         self.total_distance += step_dist
 
-        # Dragging a limbless or finned body on land consumes extra metabolic effort
+        # Dragging a limbless or finned body on land consumes extra metabolic effort;
+        # holding a rigid C-bend posture also costs mild isometric tension
         drag_effort_mult = 1.0 + (1.2 * ground_friction if self.appendage_type in ("none", "fin") else 0.2 * ground_friction)
-        movement_cost = (0.0012 * (effort / max(1, num_joints)) * drag_effort_mult + 0.002 * step_dist) * (0.7 + 0.3 * self.growth_scale)
+        bend_cost = 0.0003 * bend_ratio * bend_ratio
+        movement_cost = (
+            0.0012 * (effort / max(1, num_joints)) * drag_effort_mult
+            + 0.002 * step_dist
+            + bend_cost
+        ) * (0.7 + 0.3 * self.growth_scale)
         return dx, dy, movement_cost
 
     def segment_widths(self) -> list[float]:
