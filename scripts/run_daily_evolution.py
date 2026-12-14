@@ -117,6 +117,33 @@ def _build_organism(
     )
 
 
+def _evaluate_steering_gain(organisms: list[DailyOrganism], sample_limit: int = 30) -> float:
+    """Measure mean left-vs-right motor steering responsiveness to lateral food cues."""
+    if not organisms:
+        return 0.0
+    stride = max(1, len(organisms) // sample_limit)
+    sample = organisms[::stride][:sample_limit]
+    gains: list[float] = []
+    for org in sample:
+        g = org.genome
+        responses: list[float] = []
+        for lat_sign in (1.0, -1.0):
+            brain = CTRNN(genome=g)
+            vec = [0.0] * g.num_inputs
+            if g.num_inputs >= 2:
+                vec[0] = 0.5
+                vec[1] = 0.5 * lat_sign
+            if g.num_inputs >= 11:
+                vec[9] = 0.5
+                vec[10] = 0.8 * lat_sign
+            for _ in range(15):
+                brain.step(vec, dt=0.1)
+            lm, rm = brain.motor_outputs(g.num_segments)
+            responses.append(sum(l - r for l, r in zip(lm, rm)) / max(1, len(lm)))
+        gains.append(abs(responses[0] - responses[1]))
+    return round(sum(gains) / len(gains), 4)
+
+
 def _morph_diversity(organisms: list[DailyOrganism]) -> float:
     if not organisms:
         return 0.0
@@ -216,6 +243,9 @@ def run_daily_cycle(
             max_nutrients=60,
             nutrient_energy=0.45,
             spatial_biomes=True,
+            patchy_nutrients=True,
+            patch_radius=5.5,
+            nutrient_regen_rate=0.06,
         )
     )
     phys_cfg = PhysiologyConfig(
@@ -242,7 +272,7 @@ def run_daily_cycle(
         )
 
     env = Environment2D(config=env_cfg)
-    env.spawn_nutrients(rng)
+    env.spawn_nutrients(rng, max_spawn=env.config.max_nutrients)
     env.spawn_obstacles(rng)
 
     if cp.organisms:
@@ -299,7 +329,17 @@ def run_daily_cycle(
     frame_stride = max(2, (epochs * epoch_steps) // 120)
     trace_stride = max(10, (epochs * epoch_steps) // 36)
 
-    for _ in range(epochs):
+    track_start: dict[int, tuple[float, float]] = {}
+    track_last: dict[int, tuple[float, float]] = {}
+    track_path: dict[int, float] = {}
+    track_steps: dict[int, int] = {}
+    align_sum = 0.0
+    align_count = 0
+
+    for epoch_idx in range(epochs):
+        if epoch_idx > 0:
+            env.relocate_nutrient_patches(rng, fraction=0.5)
+        is_final_epoch = epoch_idx == epochs - 1
         births_in_epoch = 0
         epoch_drives: list[float] = []
         visited_cells: set[tuple[int, int]] = set()
@@ -353,6 +393,7 @@ def run_daily_cycle(
                 lm, rm = org.brain.motor_outputs(org.body.num_segments)
                 app_drive = org.brain.appendage_outputs()
                 visc, fric, grav, local_des = env.local_physics_at(org.body.x, org.body.y)
+                prev_x, prev_y = org.body.x, org.body.y
                 _, _, movement_cost = org.body.step_physics(
                     lm, rm,
                     muscle_strength=org.genome.muscle_strength,
@@ -366,6 +407,32 @@ def run_daily_cycle(
                 org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
                     org.body.x, org.body.y, body_radius=org.body.effective_body_width
                 )
+                if is_final_epoch:
+                    new_x, new_y = org.body.x, org.body.y
+                    step_d = math.hypot(new_x - prev_x, new_y - prev_y)
+                    if org.agent_id not in track_start:
+                        track_start[org.agent_id] = (prev_x, prev_y)
+                        track_path[org.agent_id] = 0.0
+                        track_steps[org.agent_id] = 0
+                    track_last[org.agent_id] = (new_x, new_y)
+                    track_path[org.agent_id] += step_d
+                    track_steps[org.agent_id] += 1
+                    if step_d > 1e-6:
+                        target_pos: tuple[float, float] | None = None
+                        if org.genome.predation_trait >= 0.70 and neighbors:
+                            nn_ag = min(neighbors, key=lambda nb: (nb[0] - prev_x) ** 2 + (nb[1] - prev_y) ** 2)
+                            target_pos = (nn_ag[0], nn_ag[1])
+                        elif env.nutrients:
+                            nn_nut = min(env.nutrients, key=lambda n: (n.x - prev_x) ** 2 + (n.y - prev_y) ** 2)
+                            target_pos = (nn_nut.x, nn_nut.y)
+                        if target_pos is not None:
+                            td = math.hypot(target_pos[0] - prev_x, target_pos[1] - prev_y)
+                            if td > 1e-6:
+                                align_sum += (
+                                    (new_x - prev_x) * (target_pos[0] - prev_x)
+                                    + (new_y - prev_y) * (target_pos[1] - prev_y)
+                                ) / (step_d * td)
+                                align_count += 1
 
                 morph_mult = org.genome.metabolic_cost_multiplier() * cp.env_params.metabolic_efficiency_scale
                 ind_max_age = phys_cfg.effective_max_age(
@@ -629,6 +696,14 @@ def run_daily_cycle(
         if organisms
         else 0.0
     )
+    straightness_vals = [
+        math.hypot(track_last[aid][0] - track_start[aid][0], track_last[aid][1] - track_start[aid][1]) / track_path[aid]
+        for aid in track_start
+        if track_steps[aid] >= 5 and track_path[aid] > 1e-6
+    ]
+    motion_straightness = round(sum(straightness_vals) / len(straightness_vals), 4) if straightness_vals else 0.0
+    foraging_alignment = round(align_sum / align_count, 4) if align_count > 0 else 0.0
+    steering_gain = _evaluate_steering_gain(organisms)
     cp.day_count += 1
     cp.organisms = [
         SavedOrganism(
@@ -750,6 +825,9 @@ def run_daily_cycle(
         "unseen_survival_rate": unseen["unseen_survival_rate"],
         "unseen_mean_drive": unseen["unseen_mean_drive"],
         "mean_plasticity": mean_plasticity,
+        "motion_straightness": motion_straightness,
+        "foraging_alignment": foraging_alignment,
+        "steering_gain": steering_gain,
         **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
@@ -866,7 +944,10 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n"
         f"| **平均シナプス可塑性変化** | {_delta_str(s, prev, 'mean_plasticity', 4)} |\n"
         f"| **逆転学習 学習優位性 (ΔDrive)** | {_delta_str(s, prev, 'reversal_learning_advantage', 4)} |\n"
-        f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n\n"
+        f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n"
+        f"| **移動 直進度 (Straightness)** | {_delta_str(s, prev, 'motion_straightness', 3)} |\n"
+        f"| **目標追跡度 (Foraging Alignment)** | {_delta_str(s, prev, 'foraging_alignment', 3)} |\n"
+        f"| **操舵応答度 (Steering Gain)** | {_delta_str(s, prev, 'steering_gain', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"

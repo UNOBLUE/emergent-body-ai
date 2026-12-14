@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -55,6 +55,9 @@ class EnvironmentConfig:
     desiccation_hazard: float = 0.0
     obstacle_count: int = 0
     spatial_biomes: bool = False
+    patchy_nutrients: bool = False
+    patch_radius: float = 5.5
+    nutrient_regen_rate: float = 1.0  # Fraction of max_nutrients spawned per call (1.0 = full refill)
 
 
 @dataclass
@@ -64,49 +67,152 @@ class Environment2D:
     config: EnvironmentConfig = field(default_factory=EnvironmentConfig)
     nutrients: list[NutrientSource] = field(default_factory=list)
     obstacles: list[Obstacle] = field(default_factory=list)
+    patch_centers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
 
-    def spawn_nutrients(self, rng: random.Random, count: int | None = None) -> None:
-        """Populate nutrient patches up to max_nutrients, preserving per-zone balance when spatial_biomes=True."""
-        target = self.config.max_nutrients if count is None else count
-        if not self.config.spatial_biomes:
-            while len(self.nutrients) < target:
-                self.nutrients.append(
-                    NutrientSource(
-                        x=rng.uniform(1.0, self.config.width - 1.0),
-                        y=rng.uniform(1.0, self.config.height - 1.0),
-                        amount=self.config.nutrient_energy,
-                    )
-                )
-            return
-
-        # Per-zone carrying quotas so uneaten terrestrial patches never starve marine organisms
+    def _zone_bounds(self, target: int) -> dict[str, tuple[float, float, int]]:
         w = self.config.width
-        h = self.config.height
+        if not self.config.spatial_biomes:
+            return {"global": (1.0, max(1.5, w - 1.0), target)}
         marine_cap = max(1, int(round(target * 0.45)))
         shallows_cap = max(1, int(round(target * 0.25)))
         terrestrial_cap = max(1, target - marine_cap - shallows_cap)
-
-        zone_bounds = {
+        return {
             "marine": (1.0, max(1.5, 0.42 * w - 0.2), marine_cap),
             "shallows": (0.42 * w + 0.2, max(0.42 * w + 0.5, 0.68 * w - 0.2), shallows_cap),
             "terrestrial": (0.68 * w + 0.2, max(0.68 * w + 0.5, w - 1.0), terrestrial_cap),
         }
+
+    def _ensure_patch_centers(
+        self,
+        rng: random.Random,
+        zone_bounds: dict[str, tuple[float, float, int]],
+    ) -> None:
+        h = self.config.height
+        y_low = min(2.0, h * 0.25)
+        y_high = max(y_low + 0.5, h - 2.0)
+        for z_name, (x_low, x_high, _) in zone_bounds.items():
+            if z_name in self.patch_centers and self.patch_centers[z_name]:
+                continue
+            num_centers = 3 if z_name == "global" else 2
+            centers: list[tuple[float, float]] = []
+            for idx in range(num_centers):
+                # Spread initial centers across the zone so patches do not collapse onto one point
+                span_x = max(0.5, x_high - x_low)
+                band_low = x_low + span_x * (idx / num_centers)
+                band_high = x_low + span_x * ((idx + 1) / num_centers)
+                cx = rng.uniform(band_low, band_high)
+                cy = rng.uniform(y_low, y_high)
+                centers.append((cx, cy))
+            self.patch_centers[z_name] = centers
+
+    def relocate_nutrient_patches(self, rng: random.Random, fraction: float = 0.5) -> None:
+        """Shift a fraction of nutrient patch centers within their respective zone bounds."""
+        zone_bounds = self._zone_bounds(self.config.max_nutrients)
+        self._ensure_patch_centers(rng, zone_bounds)
+        h = self.config.height
+        y_low = min(2.0, h * 0.25)
+        y_high = max(y_low + 0.5, h - 2.0)
+        frac = min(1.0, max(0.0, fraction))
+        if frac <= 0.0:
+            return
+        for z_name, (x_low, x_high, _) in zone_bounds.items():
+            centers = self.patch_centers.get(z_name, [])
+            if not centers:
+                continue
+            num_move = max(1, int(round(len(centers) * frac)))
+            for idx in rng.sample(range(len(centers)), min(num_move, len(centers))):
+                centers[idx] = (rng.uniform(x_low, x_high), rng.uniform(y_low, y_high))
+
+    def _sample_nutrient_pos(
+        self,
+        rng: random.Random,
+        z_name: str,
+        x_low: float,
+        x_high: float,
+    ) -> tuple[float, float]:
+        h = self.config.height
+        y_min = 1.0
+        y_max = max(1.5, h - 1.0)
+        if not self.config.patchy_nutrients:
+            return rng.uniform(x_low, x_high), rng.uniform(y_min, y_max)
+        centers = self.patch_centers.get(z_name)
+        if not centers or rng.random() >= 0.90:
+            return rng.uniform(x_low, x_high), rng.uniform(y_min, y_max)
+        cx, cy = rng.choice(centers)
+        sigma = max(0.5, self.config.patch_radius * 0.5)
+        nx = min(x_high, max(x_low, cx + rng.gauss(0.0, sigma)))
+        ny = min(y_max, max(y_min, cy + rng.gauss(0.0, sigma)))
+        return nx, ny
+
+    def spawn_nutrients(
+        self,
+        rng: random.Random,
+        count: int | None = None,
+        max_spawn: int | None = None,
+    ) -> None:
+        """Populate nutrient patches up to max_nutrients with optional patchy clustering and finite regen."""
+        target = self.config.max_nutrients if count is None else count
+        if max_spawn is not None:
+            budget = max(0, max_spawn)
+        elif self.config.nutrient_regen_rate < 1.0:
+            budget = max(1, int(round(target * max(0.0, self.config.nutrient_regen_rate))))
+        else:
+            budget = target
+
+        if budget == 0 or len(self.nutrients) >= target:
+            return
+
+        zone_bounds = self._zone_bounds(target)
+        if self.config.patchy_nutrients:
+            self._ensure_patch_centers(rng, zone_bounds)
+
+        spawned = 0
+        if not self.config.spatial_biomes:
+            x_low, x_high, _ = zone_bounds["global"]
+            while len(self.nutrients) < target and spawned < budget:
+                nx, ny = self._sample_nutrient_pos(rng, "global", x_low, x_high)
+                self.nutrients.append(
+                    NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
+                )
+                spawned += 1
+            return
+
         counts = {"marine": 0, "shallows": 0, "terrestrial": 0}
         for n in self.nutrients:
             z = self.zone_at(n.x, n.y)
             if z in counts:
                 counts[z] += 1
 
-        for z_name, (x_low, x_high, z_cap) in zone_bounds.items():
-            while counts[z_name] < z_cap and len(self.nutrients) < target:
-                self.nutrients.append(
-                    NutrientSource(
-                        x=rng.uniform(x_low, x_high),
-                        y=rng.uniform(1.0, h - 1.0),
-                        amount=self.config.nutrient_energy,
+        zone_order = ("marine", "shallows", "terrestrial")
+        if budget >= target:
+            # Full-refill mode: fill each zone up to its carrying quota in zone order
+            for z_name in zone_order:
+                x_low, x_high, z_cap = zone_bounds[z_name]
+                while counts[z_name] < z_cap and len(self.nutrients) < target and spawned < budget:
+                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
+                    self.nutrients.append(
+                        NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
                     )
-                )
-                counts[z_name] += 1
+                    counts[z_name] += 1
+                    spawned += 1
+            return
+
+        while len(self.nutrients) < target and spawned < budget:
+            progressed = False
+            for z_name in zone_order:
+                if len(self.nutrients) >= target or spawned >= budget:
+                    break
+                x_low, x_high, z_cap = zone_bounds[z_name]
+                if counts[z_name] < z_cap:
+                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
+                    self.nutrients.append(
+                        NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
+                    )
+                    counts[z_name] += 1
+                    spawned += 1
+                    progressed = True
+            if not progressed:
+                break
 
     def clamp_position(self, x: float, y: float) -> tuple[float, float]:
         """Keep coordinates inside arena bounds."""
@@ -254,20 +360,9 @@ class Environment2D:
     ) -> None:
         """Dynamically shift nutrient patches and optional thermal gradient."""
         if new_temp_gradient_x is not None:
-            self.config = EnvironmentConfig(
-                width=self.config.width,
-                height=self.config.height,
-                base_temp=self.config.base_temp,
-                temp_gradient_x=new_temp_gradient_x,
-                max_nutrients=self.config.max_nutrients,
-                nutrient_energy=self.config.nutrient_energy,
-                biome=self.config.biome,
-                viscosity=self.config.viscosity,
-                ground_friction=self.config.ground_friction,
-                gravity=self.config.gravity,
-                desiccation_hazard=self.config.desiccation_hazard,
-                obstacle_count=self.config.obstacle_count,
-            )
+            self.config = replace(self.config, temp_gradient_x=new_temp_gradient_x)
+        if self.config.patchy_nutrients:
+            self.relocate_nutrient_patches(rng, fraction=relocate_fraction)
         if not self.nutrients:
             return
         num_shift = max(1, int(len(self.nutrients) * min(1.0, max(0.0, relocate_fraction))))
@@ -287,17 +382,11 @@ class Environment2D:
             "land": (0.25, 0.75, 0.7, 0.006),
         }
         visc, friction, grav, hazard = presets.get(biome, presets["ocean"])
-        self.config = EnvironmentConfig(
-            width=self.config.width,
-            height=self.config.height,
-            base_temp=self.config.base_temp,
-            temp_gradient_x=self.config.temp_gradient_x,
-            max_nutrients=self.config.max_nutrients,
-            nutrient_energy=self.config.nutrient_energy,
+        self.config = replace(
+            self.config,
             biome=biome,
             viscosity=visc,
             ground_friction=friction,
             gravity=grav,
             desiccation_hazard=hazard,
-            obstacle_count=self.config.obstacle_count,
         )
