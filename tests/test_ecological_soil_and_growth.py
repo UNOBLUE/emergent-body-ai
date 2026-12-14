@@ -363,6 +363,36 @@ def test_physics_discourages_rigid_circling_and_reports_purposeful_metrics(tmp_p
     assert "操舵応答度" in report
 
 
+def test_wall_collision_reflection_prevents_pinning() -> None:
+    env = Environment2D(config=EnvironmentConfig(width=40.0, height=30.0))
+
+    # Interior position passes through untouched
+    nx, ny, nh, impact = env.resolve_wall_collision(10.0, 10.0, 0.5, margin=0.25)
+    assert (nx, ny, nh, impact) == (10.0, 10.0, 0.5, 0.0)
+
+    # Left wall hit reflects x inside and flips horizontal velocity eastward
+    nx, ny, nh, impact = env.resolve_wall_collision(-0.3, 10.0, math.pi, margin=0.25)
+    assert nx > 0.25
+    assert math.cos(nh) > 0.9
+    assert impact > 0.0
+
+    # Top-right corner hit reflects both x and y inward
+    nx, ny, nh, impact = env.resolve_wall_collision(40.4, 30.4, math.pi / 4.0, margin=0.25)
+    assert nx < 39.75 and ny < 29.75
+    assert math.cos(nh) < 0.0 and math.sin(nh) < 0.0
+    assert impact > 0.0
+
+    # Straight swimmer heading into the left wall bounces back into the interior
+    body = SegmentedBody(x=1.0, y=15.0, heading=math.pi, num_segments=4)
+    for _ in range(20):
+        body.step_physics([0.6] * 3, [0.6] * 3, viscosity=0.85, dt=0.1)
+        body.x, body.y, body.heading, _ = env.resolve_wall_collision(
+            body.x, body.y, body.heading, margin=body.effective_body_width
+        )
+    assert body.x > 3.0
+    assert math.cos(body.heading) > 0.5
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
