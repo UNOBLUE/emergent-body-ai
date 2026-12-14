@@ -144,6 +144,17 @@ class Environment2D:
         ny = min(y_max, max(y_min, cy + rng.gauss(0.0, sigma)))
         return nx, ny
 
+    def _zone_nutrient_amount(self, z_name: str) -> float:
+        """Return zone-scaled nutrient energy (higher payoff in riskier shallows/terrestrial zones)."""
+        base = self.config.nutrient_energy
+        if not self.config.spatial_biomes:
+            return base
+        if z_name == "shallows":
+            return round(base * 1.15, 4)
+        if z_name == "terrestrial":
+            return round(base * 1.35, 4)
+        return base
+
     def spawn_nutrients(
         self,
         rng: random.Random,
@@ -188,10 +199,11 @@ class Environment2D:
             # Full-refill mode: fill each zone up to its carrying quota in zone order
             for z_name in zone_order:
                 x_low, x_high, z_cap = zone_bounds[z_name]
+                z_amount = self._zone_nutrient_amount(z_name)
                 while counts[z_name] < z_cap and len(self.nutrients) < target and spawned < budget:
                     nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
                     self.nutrients.append(
-                        NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
+                        NutrientSource(x=nx, y=ny, amount=z_amount)
                     )
                     counts[z_name] += 1
                     spawned += 1
@@ -206,7 +218,7 @@ class Environment2D:
                 if counts[z_name] < z_cap:
                     nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
                     self.nutrients.append(
-                        NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
+                        NutrientSource(x=nx, y=ny, amount=self._zone_nutrient_amount(z_name))
                     )
                     counts[z_name] += 1
                     spawned += 1

@@ -393,6 +393,51 @@ def test_wall_collision_reflection_prevents_pinning() -> None:
     assert math.cos(body.heading) > 0.5
 
 
+def test_zone_nutrient_payoff_crossover_and_navigator_advice(tmp_path: Path) -> None:
+    from emergent_body_ai.controller import EnvironmentParameters, advise_macro_event
+
+    rng = random.Random(303)
+    # 1. Shallows & terrestrial nutrients carry higher energy payoff than marine
+    cfg = EnvironmentConfig(width=80.0, height=50.0, max_nutrients=40, nutrient_energy=0.50, spatial_biomes=True)
+    env = Environment2D(config=cfg)
+    env.spawn_nutrients(rng)
+    marine_amts = [n.amount for n in env.nutrients if env.zone_at(n.x, n.y) == "marine"]
+    shallows_amts = [n.amount for n in env.nutrients if env.zone_at(n.x, n.y) == "shallows"]
+    terr_amts = [n.amount for n in env.nutrients if env.zone_at(n.x, n.y) == "terrestrial"]
+    assert marine_amts and shallows_amts and terr_amts
+    assert max(marine_amts) < min(shallows_amts) < min(terr_amts)
+
+    # 2. Genome.crossover recombines compatible traits and preserves valid shapes
+    g1 = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13, plasticity_enabled=True)
+    g2 = Genome.random(rng, num_segments=5, num_neurons=8, num_inputs=13, plasticity_enabled=True)
+    g1.desiccation_resistance = 0.90
+    g2.desiccation_resistance = 0.10
+    child = g1.crossover(g2, rng)
+    assert 0.10 <= child.desiccation_resistance <= 0.90
+    assert len(child.weights) == child.num_neurons
+    assert len(child.output_weights) == (child.num_segments - 1) * 2
+
+    # 3. Navigator recommends climate_oscillation when high-pop steady state stalls on reversal learning
+    advice = advise_macro_event(
+        stagnation_streak=0,
+        env_params=EnvironmentParameters(active_event="none", max_nutrients=126),
+        population=260,
+        genetic_diversity=1.15,
+        map_elites_coverage=0.80,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.00002,
+        goal_conflict_score=0.77,
+    )
+    assert advice.action == "trigger"
+    assert advice.event == "climate_oscillation"
+    assert "栄養減" in advice.reason
+
+    # 4. Daily cycle records crossover_events
+    cp_path = tmp_path / "cp_xover.json"
+    res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=99)
+    assert "crossover_events" in res["summary"]  # type: ignore[operator]
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)

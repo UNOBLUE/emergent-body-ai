@@ -630,6 +630,39 @@ def advise_macro_event(
             ),
         )
 
+    if population >= 80 and unseen_survival_rate >= 0.95 and reversal_learning_advantage < 0.002:
+        nutrient_note = (
+            f"（現在 max_nutrients={env_params.max_nutrients} と栄養が豊富なため、あわせて `栄養減` も有効です）"
+            if env_params.max_nutrients >= 100
+            else ""
+        )
+        return EventRecommendation(
+            action="trigger",
+            event="climate_oscillation",
+            command=EVENT_COMMANDS["climate_oscillation"],
+            reason=(
+                f"個体数({population})・生存率({unseen_survival_rate:.2f})は十分ですが逆転学習優位性({reversal_learning_advantage:+.4f})が伸び悩んでいるため、"
+                f"環境変動で生涯学習と高度な操舵を引き出す「気候変動」を推奨します{nutrient_note}。"
+            ),
+        )
+
+    if (
+        population >= 80
+        and env_params.gravity < 0.50
+        and unseen_survival_rate >= 0.95
+        and map_elites_coverage >= 0.70
+        and stagnation_streak >= 1
+    ):
+        return EventRecommendation(
+            action="trigger",
+            event="tidal_shallows",
+            command=EVENT_COMMANDS["tidal_shallows"],
+            reason=(
+                f"高密度({population}体)・高カバレッジ({map_elites_coverage:.2f})に達しているため、"
+                "付属肢の分化と陸上進出を促す「干潟」を推奨します。"
+            ),
+        )
+
     return EventRecommendation(
         action="hold",
         event=None,

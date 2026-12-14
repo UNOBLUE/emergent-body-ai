@@ -146,7 +146,85 @@ class Genome:
             appendage_type=self.appendage_type,
             predation_trait=self.predation_trait,
             desiccation_resistance=self.desiccation_resistance,
+            tail_propulsion_ratio=self.tail_propulsion_ratio,
+            limb_articulation=self.limb_articulation,
+            metamorphosis_shift=self.metamorphosis_shift,
+            appendage_development=self.appendage_development,
+            head_specialization=self.head_specialization,
+            trunk_specialization=self.trunk_specialization,
+            lifespan_scale=self.lifespan_scale,
+            reproductive_investment=self.reproductive_investment,
+            mutation_rate_modifier=self.mutation_rate_modifier,
         )
+
+    def crossover(self, partner: Genome, rng: random.Random) -> Genome:
+        """Recombine scalar, morphological, and shared neural traits with a nearby partner."""
+        child = self.copy()
+
+        def pick_or_blend(a: float, b: float) -> float:
+            r = rng.random()
+            if r < 0.40:
+                return a
+            if r < 0.80:
+                return b
+            alpha = rng.uniform(0.25, 0.75)
+            return alpha * a + (1.0 - alpha) * b
+
+        child.segment_length = pick_or_blend(self.segment_length, partner.segment_length)
+        child.muscle_strength = pick_or_blend(self.muscle_strength, partner.muscle_strength)
+        child.chemotaxis_sensitivity = pick_or_blend(self.chemotaxis_sensitivity, partner.chemotaxis_sensitivity)
+        child.thermo_sensitivity = pick_or_blend(self.thermo_sensitivity, partner.thermo_sensitivity)
+        child.contact_sensitivity = pick_or_blend(self.contact_sensitivity, partner.contact_sensitivity)
+        child.basal_metabolism_scale = pick_or_blend(self.basal_metabolism_scale, partner.basal_metabolism_scale)
+        child.lifespan_scale = pick_or_blend(self.lifespan_scale, partner.lifespan_scale)
+        child.reproductive_investment = pick_or_blend(self.reproductive_investment, partner.reproductive_investment)
+        child.mutation_rate_modifier = pick_or_blend(self.mutation_rate_modifier, partner.mutation_rate_modifier)
+
+        child.learning_rate = pick_or_blend(self.learning_rate, partner.learning_rate)
+        child.hebbian_coeff = pick_or_blend(self.hebbian_coeff, partner.hebbian_coeff)
+        child.oja_decay = pick_or_blend(self.oja_decay, partner.oja_decay)
+        child.homeostatic_mod_gain = pick_or_blend(self.homeostatic_mod_gain, partner.homeostatic_mod_gain)
+        child.memory_decay = pick_or_blend(self.memory_decay, partner.memory_decay)
+        child.adaptation_rate = pick_or_blend(self.adaptation_rate, partner.adaptation_rate)
+        child.neuromod_gain = pick_or_blend(self.neuromod_gain, partner.neuromod_gain)
+        child.exploration_drive_bias = pick_or_blend(self.exploration_drive_bias, partner.exploration_drive_bias)
+
+        child.body_width = pick_or_blend(self.body_width, partner.body_width)
+        child.predation_trait = pick_or_blend(self.predation_trait, partner.predation_trait)
+        child.desiccation_resistance = pick_or_blend(self.desiccation_resistance, partner.desiccation_resistance)
+        child.tail_propulsion_ratio = pick_or_blend(self.tail_propulsion_ratio, partner.tail_propulsion_ratio)
+        child.limb_articulation = pick_or_blend(self.limb_articulation, partner.limb_articulation)
+        child.metamorphosis_shift = pick_or_blend(self.metamorphosis_shift, partner.metamorphosis_shift)
+        child.head_specialization = pick_or_blend(self.head_specialization, partner.head_specialization)
+        child.trunk_specialization = pick_or_blend(self.trunk_specialization, partner.trunk_specialization)
+
+        if rng.random() < 0.5:
+            child.appendage_type = self.appendage_type
+            child.appendage_development = self.appendage_development
+        else:
+            child.appendage_type = partner.appendage_type
+            child.appendage_development = partner.appendage_development
+
+        shared_n = min(child.num_neurons, partner.num_neurons)
+        shared_in = min(child.num_inputs, partner.num_inputs)
+        for i in range(shared_n):
+            if rng.random() < 0.5:
+                child.taus[i] = partner.taus[i]
+                child.biases[i] = partner.biases[i]
+            for j in range(shared_n):
+                if rng.random() < 0.5:
+                    child.weights[i][j] = partner.weights[i][j]
+            for k in range(shared_in):
+                if rng.random() < 0.5:
+                    child.input_weights[i][k] = partner.input_weights[i][k]
+
+        shared_out = min(len(child.output_weights), len(partner.output_weights))
+        for m_idx in range(shared_out):
+            for j in range(shared_n):
+                if rng.random() < 0.5:
+                    child.output_weights[m_idx][j] = partner.output_weights[m_idx][j]
+
+        return child
 
     def mutate(
         self,
