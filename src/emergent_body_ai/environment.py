@@ -220,6 +220,60 @@ class Environment2D:
         cy = min(max(0.0, y), self.config.height)
         return cx, cy
 
+    def resolve_wall_collision(
+        self,
+        x: float,
+        y: float,
+        heading: float,
+        margin: float = 0.0,
+    ) -> tuple[float, float, float, float]:
+        """Reflect position and heading cleanly when hitting arena walls.
+
+        Returns (new_x, new_y, new_heading, wall_impact).
+        """
+        m = max(0.0, min(margin, self.config.width * 0.25, self.config.height * 0.25))
+        low_x, high_x = m, self.config.width - m
+        low_y, high_y = m, self.config.height - m
+
+        nx, ny = x, y
+        vx = math.cos(heading)
+        vy = math.sin(heading)
+        hit = False
+        overshoot = 0.0
+
+        if nx < low_x:
+            overshoot = max(overshoot, low_x - nx)
+            nx = min(high_x, 2.0 * low_x - nx)
+            if vx < 0.0:
+                vx = -vx
+            hit = True
+        elif nx > high_x:
+            overshoot = max(overshoot, nx - high_x)
+            nx = max(low_x, 2.0 * high_x - nx)
+            if vx > 0.0:
+                vx = -vx
+            hit = True
+
+        if ny < low_y:
+            overshoot = max(overshoot, low_y - ny)
+            ny = min(high_y, 2.0 * low_y - ny)
+            if vy < 0.0:
+                vy = -vy
+            hit = True
+        elif ny > high_y:
+            overshoot = max(overshoot, ny - high_y)
+            ny = max(low_y, 2.0 * high_y - ny)
+            if vy > 0.0:
+                vy = -vy
+            hit = True
+
+        if not hit:
+            return nx, ny, heading, 0.0
+
+        new_heading = math.atan2(vy, vx) % (2.0 * math.pi)
+        wall_impact = min(1.0, max(0.1, overshoot))
+        return nx, ny, new_heading, wall_impact
+
     def zone_at(self, x: float, y: float) -> str:
         """Return ecological zone ('marine', 'shallows', 'terrestrial') at (x, y)."""
         if not self.config.spatial_biomes:

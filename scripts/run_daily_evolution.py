@@ -202,7 +202,9 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
                 gravity=env.config.gravity,
                 dt=0.1,
             )
-            org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
+            org.body.x, org.body.y, org.body.heading, _ = env.resolve_wall_collision(
+                org.body.x, org.body.y, org.body.heading, margin=org.body.effective_body_width
+            )
             org.state.step_metabolism(movement_cost=cost, config=phys_cfg)
             ambient = env.temperature_at(org.body.x, org.body.y)
             hazard = env.config.desiccation_hazard * (1.0 - 0.85 * org.genome.desiccation_resistance)
@@ -403,7 +405,12 @@ def run_daily_cycle(
                     dt=0.1,
                     appendage_drive=app_drive,
                 )
-                org.body.x, org.body.y = env.clamp_position(org.body.x, org.body.y)
+                org.body.x, org.body.y, org.body.heading, wall_impact = env.resolve_wall_collision(
+                    org.body.x,
+                    org.body.y,
+                    org.body.heading,
+                    margin=org.body.effective_body_width,
+                )
                 org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
                     org.body.x, org.body.y, body_radius=org.body.effective_body_width
                 )
@@ -472,7 +479,7 @@ def run_daily_cycle(
                 hazard = local_des * (1.0 - 0.85 * eff_desiccation)
                 if kin_nearby:
                     hazard *= 0.80
-                hazard += 0.015 * obs_impact
+                hazard += 0.015 * obs_impact + 0.005 * wall_impact
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
 
                 gained = env.forage(org.body.x, org.body.y, reach=1.3)
