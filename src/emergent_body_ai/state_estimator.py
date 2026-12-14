@@ -20,6 +20,8 @@ class EvolutionState:
     map_elites_coverage: float
     spatial_coverage: float
     mean_plasticity: float
+    occupied_zones: int = 1
+    trophic_guild_count: int = 1
 
     def to_dict(self) -> dict[str, float | int]:
         return asdict(self)

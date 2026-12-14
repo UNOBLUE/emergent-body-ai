@@ -10,7 +10,13 @@ from email.header import decode_header
 from email.utils import parseaddr
 from typing import Sequence
 
-from emergent_body_ai.controller import EnvironmentParameters, apply_macro_event
+from emergent_body_ai.controller import (
+    MAX_NUTRIENTS_CAP,
+    MAX_POPULATION_CAP,
+    MIN_POPULATION_CAP,
+    EnvironmentParameters,
+    apply_macro_event,
+)
 
 
 @dataclass(frozen=True)
@@ -165,7 +171,12 @@ def apply_directive_to_params(
             gravity=0.0,
             desiccation_hazard=0.0,
             active_event=updated.active_event,
+            event_stage=updated.event_stage,
             mutation_rate_boost=updated.mutation_rate_boost,
+            metabolic_efficiency_scale=updated.metabolic_efficiency_scale,
+            environment_volatility=updated.environment_volatility,
+            obstacle_count=updated.obstacle_count,
+            max_population=updated.max_population,
         )
     if directive.event is not None:
         if directive.event == updated.active_event and directive.event != "none":
@@ -178,7 +189,7 @@ def apply_directive_to_params(
     return EnvironmentParameters(
         base_temp=min(0.85, max(0.15, round(updated.base_temp + directive.base_temp_delta, 4))),
         temp_gradient_x=updated.temp_gradient_x,
-        max_nutrients=min(100, max(12, updated.max_nutrients + directive.nutrients_delta)),
+        max_nutrients=min(MAX_NUTRIENTS_CAP, max(12, updated.max_nutrients + directive.nutrients_delta)),
         nutrient_energy=updated.nutrient_energy,
         viscosity=updated.viscosity,
         ground_friction=min(0.85, max(0.0, round(updated.ground_friction + directive.friction_delta, 4))),
@@ -190,7 +201,7 @@ def apply_directive_to_params(
         metabolic_efficiency_scale=updated.metabolic_efficiency_scale,
         environment_volatility=updated.environment_volatility,
         obstacle_count=updated.obstacle_count,
-        max_population=min(100, max(18, updated.max_population + directive.max_pop_delta)),
+        max_population=min(MAX_POPULATION_CAP, max(MIN_POPULATION_CAP, updated.max_population + directive.max_pop_delta)),
     )
 
 
