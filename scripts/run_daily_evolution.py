@@ -327,6 +327,7 @@ def run_daily_cycle(
     last_reward = 0.0
     local_step = 0
     predation_events_in_cycle = 0
+    crossover_events_in_cycle = 0
     mut_rate = 0.15 * cp.env_params.mutation_rate_boost
     frame_stride = max(2, (epochs * epoch_steps) // 120)
     trace_stride = max(10, (epochs * epoch_steps) // 36)
@@ -506,9 +507,24 @@ def run_daily_cycle(
                     cp.total_births += 1
                     births_in_epoch += 1
                     cp.max_generation = max(cp.max_generation, offspring_state.generation)
-                    child_genome = org.genome.mutate(
+                    base_genome = org.genome
+                    if rng.random() < 0.35:
+                        nearby_mates = [
+                            cand
+                            for cand in organisms
+                            if cand.agent_id != org.agent_id
+                            and cand.state.is_alive(phys_cfg)
+                            and abs(cand.body.x - ox) <= 3.0
+                            and abs(cand.body.y - oy) <= 3.0
+                            and (cand.body.x - ox) ** 2 + (cand.body.y - oy) ** 2 <= 9.0
+                        ]
+                        if nearby_mates:
+                            mate = rng.choice(nearby_mates)
+                            base_genome = org.genome.crossover(mate.genome, rng)
+                            crossover_events_in_cycle += 1
+                    child_genome = base_genome.mutate(
                         rng,
-                        mutation_rate=min(0.45, mut_rate * org.genome.mutation_rate_modifier),
+                        mutation_rate=min(0.45, mut_rate * base_genome.mutation_rate_modifier),
                         mutate_plasticity=True,
                         mutate_morphology=True,
                         mutate_neural_structure=True,
@@ -825,6 +841,7 @@ def run_daily_cycle(
         "mean_lifespan_limit": mean_lifespan_limit,
         "predator_count": predator_count,
         "predation_events": predation_events_in_cycle,
+        "crossover_events": crossover_events_in_cycle,
         "dominant_lineage": dominant_lineage_desc,
         "evolution_news": news_items,
         "map_elites_coverage": round(archive.coverage(), 4),
@@ -963,6 +980,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"## 3. 進化サマリー\n"
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
         f"- **生存個体数 / 個体数上限 / 累計出生数 / 最大世代**: `{s['population']}` / `{ep.get('max_population', 40)}` / `{s['total_births']}` / `{s['max_generation']}`\n"
+        f"- **遺伝子交叉発生数**: `{s.get('crossover_events', 0)}` 回\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}` (Stage `{ep.get('event_stage', 1)}`)\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
