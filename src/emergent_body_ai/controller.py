@@ -410,6 +410,14 @@ class EnvironmentController:
             and current.max_nutrients < int(next_cap * 0.75)
         ):
             next_nutrients = min(MAX_NUTRIENTS_CAP, current.max_nutrients + 2)
+        elif (
+            next_cap == current.max_population
+            and fill_ratio >= 0.95
+            and state.mean_drive <= 0.12
+            and current.active_event not in ("oxygen_surge", "cambrian_explosion")
+            and current.max_nutrients > max(60, int(next_cap * 0.45))
+        ):
+            next_nutrients = max(60, current.max_nutrients - 1)
 
         return EnvironmentParameters(
             base_temp=current.base_temp,

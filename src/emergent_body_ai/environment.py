@@ -332,16 +332,16 @@ class Environment2D:
         cy = h * (0.50 + 0.30 * math.cos(2.0 * math.pi * step / 110.0))
         dist = math.hypot(x - cx, y - cy)
         plume_radius = 7.5
-        plume_hazard = 0.004 * max(0.0, 1.0 - dist / plume_radius)
+        plume_hazard = 0.012 * max(0.0, 1.0 - dist / plume_radius)
 
         # Tidal rhythm modulates shallows/terrestrial exposure over a 60-step cycle
         tide_phase = 0.5 * (1.0 + math.sin(2.0 * math.pi * step / 60.0))
         zone = self.zone_at(x, y)
         tidal_hazard = 0.0
         if zone == "shallows":
-            tidal_hazard = 0.0015 * tide_phase
+            tidal_hazard = 0.0028 * tide_phase
         elif zone == "terrestrial":
-            tidal_hazard = 0.0022 * tide_phase
+            tidal_hazard = 0.0040 * tide_phase
         return plume_hazard + tidal_hazard
 
     def sense_at(self, x: float, y: float) -> SensoryReading:
