@@ -248,6 +248,7 @@ def run_daily_cycle(
             patchy_nutrients=True,
             patch_radius=5.5,
             nutrient_regen_rate=0.06,
+            dynamic_hazards=True,
         )
     )
     phys_cfg = PhysiologyConfig(
@@ -480,7 +481,11 @@ def run_daily_cycle(
                 hazard = local_des * (1.0 - 0.85 * eff_desiccation)
                 if kin_nearby:
                     hazard *= 0.80
-                hazard += 0.015 * obs_impact + 0.005 * wall_impact
+                hazard += (
+                    0.015 * obs_impact
+                    + 0.005 * wall_impact
+                    + env.temporal_hazard_at(org.body.x, org.body.y, cp.total_steps)
+                )
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
 
                 gained = env.forage(org.body.x, org.body.y, reach=1.3)

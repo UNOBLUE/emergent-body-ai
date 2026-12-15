@@ -438,6 +438,47 @@ def test_zone_nutrient_payoff_crossover_and_navigator_advice(tmp_path: Path) -> 
     assert "crossover_events" in res["summary"]  # type: ignore[operator]
 
 
+def test_neutral_neuron_expansion_crossover_inheritance_and_temporal_hazards() -> None:
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(404)
+    # 1. Neutral neuron addition keeps output disturbance minimal & cost relaxed up to 10 neurons
+    base = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13, plasticity_enabled=True)
+    grown = base.copy()
+    # Force a +1 neuron growth by sampling until num_neurons increases
+    for _ in range(200):
+        cand = base.mutate(rng, mutation_rate=0.45, mutate_neural_structure=True, min_neurons=4, max_neurons=16)
+        if cand.num_neurons == 7:
+            grown = cand
+            break
+    assert grown.num_neurons == 7
+    assert all(abs(row[-1]) < 0.08 for row in grown.output_weights)
+
+    g_6 = base.copy()
+    g_10 = base.copy()
+    g_10.num_neurons = 10
+    assert math.isclose(g_6.metabolic_cost_multiplier(), g_10.metabolic_cost_multiplier(), abs_tol=1e-9)
+
+    # 2. Crossover with larger-brain partner can inherit larger neuron capacity
+    small = Genome.random(rng, num_segments=4, num_neurons=4, num_inputs=13)
+    large = Genome.random(rng, num_segments=4, num_neurons=8, num_inputs=13)
+    inherited_large = any(small.crossover(large, rng).num_neurons == 8 for _ in range(25))
+    assert inherited_large
+    child_large = small.crossover(large, random.Random(7))
+    brain = CTRNN(genome=child_large)
+    assert len(brain.step([0.1] * 13, dt=0.1)) == child_large.num_neurons
+
+    # 3. Temporal hazard varies across space and time when dynamic_hazards=True
+    static_env = Environment2D(config=EnvironmentConfig(width=80.0, height=50.0, spatial_biomes=True, dynamic_hazards=False))
+    assert static_env.temporal_hazard_at(40.0, 25.0, step=15) == 0.0
+
+    dyn_env = Environment2D(config=EnvironmentConfig(width=80.0, height=50.0, spatial_biomes=True, dynamic_hazards=True))
+    h_t0 = dyn_env.temporal_hazard_at(40.0, 40.0, step=0)
+    h_t15 = dyn_env.temporal_hazard_at(40.0, 40.0, step=15)
+    h_t45 = dyn_env.temporal_hazard_at(40.0, 40.0, step=45)
+    assert any(abs(a - b) > 1e-4 for a, b in ((h_t0, h_t15), (h_t15, h_t45)))
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
