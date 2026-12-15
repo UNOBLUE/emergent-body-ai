@@ -526,6 +526,65 @@ def test_io_plasticity_and_stronger_hazard_competition() -> None:
     assert next_p.max_nutrients == 140
 
 
+def test_reproductive_isolation_and_dynamic_arena_size(tmp_path: Path) -> None:
+    from emergent_body_ai.controller import (
+        EnvironmentController,
+        EnvironmentParameters,
+        compute_dynamic_arena_size,
+    )
+    from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+
+    rng = random.Random(606)
+    # 1. Similar genomes can crossover; diverged species (herbivore-fin vs carnivore-limb) are isolated
+    base = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13)
+    base.appendage_type = "fin"
+    base.predation_trait = 0.05
+    base.desiccation_resistance = 0.15
+
+    kin = base.copy()
+    kin.predation_trait = 0.10
+    assert base.can_crossover(kin)
+
+    diverged = Genome.random(rng, num_segments=7, num_neurons=12, num_inputs=13)
+    diverged.appendage_type = "limb"
+    diverged.predation_trait = 0.90
+    diverged.desiccation_resistance = 0.90
+    assert base.genetic_distance(diverged) > 0.38
+    assert not base.can_crossover(diverged)
+
+    # 2. High density + mobility expands arena_width / arena_height smoothly
+    ctrl = EnvironmentController(strategy="adaptive")
+    p = EnvironmentParameters(max_population=260, arena_width=80.0, arena_height=50.0)
+    dense_mobile = EvolutionState(
+        epoch=440,
+        population=260,
+        births_in_epoch=180,
+        mean_fitness=0.9,
+        mean_drive=0.06,
+        genetic_diversity=1.2,
+        morphological_diversity=0.6,
+        mean_complexity=2.0,
+        map_elites_coverage=0.84,
+        spatial_coverage=0.95,
+        mean_plasticity=0.1,
+        occupied_zones=3,
+        trophic_guild_count=3,
+        mean_mobility=0.85,
+    )
+    tw, th = compute_dynamic_arena_size(p, dense_mobile)
+    assert tw > 80.0 and th > 50.0
+    next_p = ctrl.propose(p, dense_mobile, EvolutionStateEstimator.analyze(dense_mobile, dense_mobile), rng)
+    assert next_p.arena_width > 80.0
+    assert next_p.arena_height > 50.0
+    assert next_p.apply_to_config(EnvironmentConfig(spatial_biomes=True)).width == next_p.arena_width
+
+    # 3. Daily cycle reports reproductive_isolation_blocks & arena size
+    cp_path = tmp_path / "cp_iso.json"
+    res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=77)
+    assert "reproductive_isolation_blocks" in res["summary"]  # type: ignore[operator]
+    assert "arena_width" in res["env_params"]  # type: ignore[operator]
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
