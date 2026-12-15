@@ -27,6 +27,9 @@ class CTRNN:
     states: list[float] = field(default_factory=list)
     plastic_weights: list[list[float]] = field(default_factory=list)
     eligibility_traces: list[list[float]] = field(default_factory=list)
+    plastic_input_weights: list[list[float]] = field(default_factory=list)
+    plastic_output_weights: list[list[float]] = field(default_factory=list)
+    _last_inputs: list[float] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         n = self.genome.num_neurons
@@ -36,6 +39,12 @@ class CTRNN:
             self.plastic_weights = [list(row) for row in self.genome.weights]
         if len(self.eligibility_traces) != n:
             self.eligibility_traces = [[0.0] * n for _ in range(n)]
+        if len(self.plastic_input_weights) != n:
+            self.plastic_input_weights = [list(row) for row in self.genome.input_weights]
+        if len(self.plastic_output_weights) != len(self.genome.output_weights):
+            self.plastic_output_weights = [list(row) for row in self.genome.output_weights]
+        if len(self._last_inputs) != self.genome.num_inputs:
+            self._last_inputs = [0.0] * self.genome.num_inputs
 
     def step(
         self,
@@ -49,6 +58,10 @@ class CTRNN:
         (e.g., dwelling vs roaming) by modulating neural gain.
         """
         n = self.genome.num_neurons
+        self._last_inputs = [
+            float(inputs[k]) if k < len(inputs) else 0.0
+            for k in range(self.genome.num_inputs)
+        ]
         gain = min(2.0, max(0.4, 1.0 + 0.35 * self.genome.neuromod_gain * neuromod_state))
         activations = [
             _sigmoid(gain * (self.states[j] + self.genome.biases[j]))
@@ -63,7 +76,7 @@ class CTRNN:
                 rec_sum += w_row[j] * activations[j]
 
             ext_input = 0.0
-            in_row = self.genome.input_weights[i]
+            in_row = self.plastic_input_weights[i]
             for k in range(min(len(inputs), len(in_row))):
                 ext_input += in_row[k] * inputs[k]
 
@@ -108,6 +121,29 @@ class CTRNN:
                 updated = self.plastic_weights[i][j] + dw
                 self.plastic_weights[i][j] = min(5.0, max(-5.0, updated))
 
+        # Mild homeostatic Hebbian-Oja plasticity on sensory->interneuron and interneuron->motor synapses
+        io_eta = eta * 0.12
+        for i in range(n):
+            post = activations[i] - 0.5
+            in_row = self.plastic_input_weights[i]
+            g_in_row = self.genome.input_weights[i]
+            for k in range(min(len(in_row), len(self._last_inputs))):
+                pre_in = max(-2.0, min(2.0, self._last_inputs[k]))
+                learned_in = in_row[k] - g_in_row[k]
+                dw_in = dt * io_eta * mod_factor * (hebb * post * pre_in - oja * (post * post) * learned_in)
+                in_row[k] = min(4.0, max(-4.0, in_row[k] + dw_in))
+
+        for m_idx in range(len(self.plastic_output_weights)):
+            out_row = self.plastic_output_weights[m_idx]
+            g_out_row = self.genome.output_weights[m_idx]
+            m_act = _sigmoid(sum(out_row[j] * activations[j] for j in range(min(n, len(out_row)))))
+            post_m = m_act - 0.5
+            for j in range(min(n, len(out_row))):
+                pre_j = activations[j] - 0.5
+                learned_out = out_row[j] - g_out_row[j]
+                dw_out = dt * io_eta * mod_factor * (hebb * post_m * pre_j - oja * (post_m * post_m) * learned_out)
+                out_row[j] = min(4.0, max(-4.0, out_row[j] + dw_out))
+
         return self.plasticity_magnitude()
 
     def plasticity_magnitude(self) -> float:
@@ -116,10 +152,19 @@ class CTRNN:
         if n == 0:
             return 0.0
         total = 0.0
+        count = 0
         for i in range(n):
             for j in range(n):
                 total += abs(self.plastic_weights[i][j] - self.genome.weights[i][j])
-        return total / (n * n)
+                count += 1
+            for k in range(len(self.plastic_input_weights[i])):
+                total += abs(self.plastic_input_weights[i][k] - self.genome.input_weights[i][k])
+                count += 1
+        for m_idx in range(len(self.plastic_output_weights)):
+            for j in range(len(self.plastic_output_weights[m_idx])):
+                total += abs(self.plastic_output_weights[m_idx][j] - self.genome.output_weights[m_idx][j])
+                count += 1
+        return total / max(1, count)
 
     def reset_memory(self) -> None:
         """Reset lifetime learned weights, eligibility traces, and neural states."""
@@ -127,6 +172,9 @@ class CTRNN:
         self.states = [0.0] * n
         self.plastic_weights = [list(row) for row in self.genome.weights]
         self.eligibility_traces = [[0.0] * n for _ in range(n)]
+        self.plastic_input_weights = [list(row) for row in self.genome.input_weights]
+        self.plastic_output_weights = [list(row) for row in self.genome.output_weights]
+        self._last_inputs = [0.0] * self.genome.num_inputs
 
     def motor_outputs(self, num_segments: int) -> tuple[list[float], list[float]]:
         """Decode neural activations into antagonistic (left, right) muscle signals."""
@@ -143,15 +191,15 @@ class CTRNN:
             r_idx = joint_idx * 2 + 1
             l_val = 0.5
             r_val = 0.5
-            if l_idx < len(self.genome.output_weights):
+            if l_idx < len(self.plastic_output_weights):
                 l_raw = sum(
-                    self.genome.output_weights[l_idx][j] * activations[j]
+                    self.plastic_output_weights[l_idx][j] * activations[j]
                     for j in range(self.genome.num_neurons)
                 )
                 l_val = _sigmoid(l_raw)
-            if r_idx < len(self.genome.output_weights):
+            if r_idx < len(self.plastic_output_weights):
                 r_raw = sum(
-                    self.genome.output_weights[r_idx][j] * activations[j]
+                    self.plastic_output_weights[r_idx][j] * activations[j]
                     for j in range(self.genome.num_neurons)
                 )
                 r_val = _sigmoid(r_raw)
@@ -170,9 +218,9 @@ class CTRNN:
             for j in range(n)
         ]
         # Use dedicated output rows if available, otherwise derive from tail-end interneurons
-        if len(self.genome.output_weights) >= 2:
-            l_row = self.genome.output_weights[-2]
-            r_row = self.genome.output_weights[-1]
+        if len(self.plastic_output_weights) >= 2:
+            l_row = self.plastic_output_weights[-2]
+            r_row = self.plastic_output_weights[-1]
             l_val = _sigmoid(sum(l_row[j] * activations[j] for j in range(min(n, len(l_row)))))
             r_val = _sigmoid(sum(r_row[j] * activations[j] for j in range(min(n, len(r_row)))))
             return l_val, r_val

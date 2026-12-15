@@ -479,6 +479,53 @@ def test_neutral_neuron_expansion_crossover_inheritance_and_temporal_hazards() -
     assert any(abs(a - b) > 1e-4 for a, b in ((h_t0, h_t15), (h_t15, h_t45)))
 
 
+def test_io_plasticity_and_stronger_hazard_competition() -> None:
+    from emergent_body_ai.controller import EnvironmentController, EnvironmentParameters
+    from emergent_body_ai.nervous_system import CTRNN
+    from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+
+    rng = random.Random(505)
+    g = Genome.random(rng, num_segments=4, num_neurons=8, num_inputs=13, plasticity_enabled=True)
+    g.learning_rate = 0.20
+    brain = CTRNN(genome=g)
+    in_before = [list(r) for r in brain.plastic_input_weights]
+    out_before = [list(r) for r in brain.plastic_output_weights]
+
+    for _ in range(10):
+        brain.step([0.8, 0.9, 0.2, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.7, 0.8, 0.0, 0.0], dt=0.1)
+        brain.apply_plasticity(modulator=2.0, dt=0.1)
+
+    assert brain.plastic_input_weights != in_before
+    assert brain.plastic_output_weights != out_before
+    assert brain.plasticity_magnitude() > 0.0
+
+    brain.reset_memory()
+    assert brain.plastic_input_weights == in_before
+    assert brain.plastic_output_weights == out_before
+    assert brain.plasticity_magnitude() == 0.0
+
+    # Saturated thriving state gently tightens excessive nutrients to preserve selection pressure
+    ctrl = EnvironmentController(strategy="adaptive")
+    p = EnvironmentParameters(max_population=260, max_nutrients=141, active_event="climate_oscillation")
+    s = EvolutionState(
+        epoch=440,
+        population=260,
+        births_in_epoch=180,
+        mean_fitness=0.92,
+        mean_drive=0.06,
+        genetic_diversity=1.2,
+        morphological_diversity=0.6,
+        mean_complexity=2.0,
+        map_elites_coverage=0.84,
+        spatial_coverage=0.9,
+        mean_plasticity=0.1,
+        occupied_zones=3,
+        trophic_guild_count=3,
+    )
+    next_p = ctrl.propose(p, s, EvolutionStateEstimator.analyze(s, s), rng)
+    assert next_p.max_nutrients == 140
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
