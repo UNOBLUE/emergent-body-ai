@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from emergent_body_ai.environment import EnvironmentConfig
 from emergent_body_ai.state_estimator import EvolutionAnalysis, EvolutionState
@@ -11,6 +12,10 @@ from emergent_body_ai.state_estimator import EvolutionAnalysis, EvolutionState
 MIN_POPULATION_CAP = 18
 MAX_POPULATION_CAP = 260
 MAX_NUTRIENTS_CAP = 160
+MIN_ARENA_WIDTH = 64.0
+MAX_ARENA_WIDTH = 136.0
+MIN_ARENA_HEIGHT = 40.0
+MAX_ARENA_HEIGHT = 85.0
 
 
 @dataclass(frozen=True)
@@ -32,6 +37,8 @@ class EnvironmentParameters:
     environment_volatility: float = 0.0
     obstacle_count: int = 0
     max_population: int = 40
+    arena_width: float = 80.0
+    arena_height: float = 50.0
 
     @classmethod
     def from_env_config(cls, cfg: EnvironmentConfig) -> EnvironmentParameters:
@@ -45,12 +52,15 @@ class EnvironmentParameters:
             gravity=cfg.gravity,
             desiccation_hazard=cfg.desiccation_hazard,
             obstacle_count=cfg.obstacle_count,
+            arena_width=cfg.width,
+            arena_height=cfg.height,
         )
 
     def apply_to_config(self, base: EnvironmentConfig) -> EnvironmentConfig:
+        use_arena = base.spatial_biomes
         return EnvironmentConfig(
-            width=base.width,
-            height=base.height,
+            width=self.arena_width if use_arena else base.width,
+            height=self.arena_height if use_arena else base.height,
             base_temp=self.base_temp,
             temp_gradient_x=self.temp_gradient_x,
             max_nutrients=self.max_nutrients,
@@ -85,6 +95,8 @@ class EnvironmentParameters:
             "environment_volatility": self.environment_volatility,
             "obstacle_count": self.obstacle_count,
             "max_population": self.max_population,
+            "arena_width": self.arena_width,
+            "arena_height": self.arena_height,
         }
 
     @classmethod
@@ -105,6 +117,8 @@ class EnvironmentParameters:
             environment_volatility=float(data.get("environment_volatility", 0.0)),  # type: ignore[arg-type]
             obstacle_count=int(data.get("obstacle_count", 0)),  # type: ignore[arg-type]
             max_population=int(data.get("max_population", 40)),  # type: ignore[arg-type]
+            arena_width=float(data.get("arena_width", 80.0)),  # type: ignore[arg-type]
+            arena_height=float(data.get("arena_height", 50.0)),  # type: ignore[arg-type]
         )
 
 
@@ -305,6 +319,37 @@ def compute_dynamic_carrying_capacity(
     return int(_clamp(round(raw_cap), 25, MAX_POPULATION_CAP))
 
 
+def compute_dynamic_arena_size(
+    current: EnvironmentParameters,
+    state: EvolutionState,
+) -> tuple[float, float]:
+    """Scale arena dimensions from population density and mobility/spatial coverage to prevent crowding."""
+    base_density = 0.032
+    mobility_factor = (
+        1.0
+        + 0.45 * _clamp(state.mean_mobility, 0.0, 1.5)
+        + 0.30 * _clamp(state.spatial_coverage, 0.0, 1.0)
+    )
+    target_area = max(
+        MIN_ARENA_WIDTH * MIN_ARENA_HEIGHT,
+        (max(1, state.population) / base_density) * (0.75 + 0.25 * mobility_factor),
+    )
+    aspect = 1.6  # width / height (80 / 50)
+    target_w = _clamp(math.sqrt(target_area * aspect), MIN_ARENA_WIDTH, MAX_ARENA_WIDTH)
+
+    cur_w = _clamp(current.arena_width, MIN_ARENA_WIDTH, MAX_ARENA_WIDTH)
+    if cur_w < target_w:
+        next_w = min(target_w, cur_w + 2.5)
+    elif cur_w > target_w:
+        next_w = max(target_w, cur_w - 2.0)
+    else:
+        next_w = cur_w
+
+    next_w = round(next_w, 1)
+    next_h = round(_clamp(next_w / aspect, MIN_ARENA_HEIGHT, MAX_ARENA_HEIGHT), 1)
+    return next_w, next_h
+
+
 @dataclass
 class EnvironmentController:
     """Proposes and validates epoch-level environmental updates."""
@@ -356,6 +401,8 @@ class EnvironmentController:
                 environment_volatility=current.environment_volatility if keep_event else 0.0,
                 obstacle_count=max(0, current.obstacle_count - 3),
                 max_population=min(MAX_POPULATION_CAP, current.max_population + 5),
+                arena_width=max(MIN_ARENA_WIDTH, round(current.arena_width - 2.0, 1)),
+                arena_height=max(MIN_ARENA_HEIGHT, round(current.arena_height - 1.2, 1)),
             )
 
         if analysis.regime in ("stagnant", "converged"):
@@ -379,6 +426,8 @@ class EnvironmentController:
                 environment_volatility=current.environment_volatility,
                 obstacle_count=next_obs,
                 max_population=min(MAX_POPULATION_CAP, current.max_population + 4),
+                arena_width=current.arena_width,
+                arena_height=current.arena_height,
             )
 
         # Thriving: adjust carrying capacity dynamically from resources and niche colonization
@@ -419,6 +468,7 @@ class EnvironmentController:
         ):
             next_nutrients = max(60, current.max_nutrients - 1)
 
+        next_w, next_h = compute_dynamic_arena_size(current, state)
         return EnvironmentParameters(
             base_temp=current.base_temp,
             temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.003, 0.003), -0.022, 0.022), 4),
@@ -435,6 +485,8 @@ class EnvironmentController:
             environment_volatility=current.environment_volatility,
             obstacle_count=next_obs,
             max_population=next_cap,
+            arena_width=next_w,
+            arena_height=next_h,
         )
 
     def validate(
@@ -463,6 +515,8 @@ class EnvironmentController:
                 environment_volatility=proposed.environment_volatility if keep_event else 0.0,
                 obstacle_count=0,
                 max_population=max(40, proposed.max_population),
+                arena_width=proposed.arena_width,
+                arena_height=proposed.arena_height,
             )
         return proposed
 

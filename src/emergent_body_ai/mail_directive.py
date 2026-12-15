@@ -177,6 +177,8 @@ def apply_directive_to_params(
             environment_volatility=updated.environment_volatility,
             obstacle_count=updated.obstacle_count,
             max_population=updated.max_population,
+            arena_width=updated.arena_width,
+            arena_height=updated.arena_height,
         )
     if directive.event is not None:
         if directive.event == updated.active_event and directive.event != "none":
@@ -202,6 +204,8 @@ def apply_directive_to_params(
         environment_volatility=updated.environment_volatility,
         obstacle_count=updated.obstacle_count,
         max_population=min(MAX_POPULATION_CAP, max(MIN_POPULATION_CAP, updated.max_population + directive.max_pop_delta)),
+        arena_width=updated.arena_width,
+        arena_height=updated.arena_height,
     )
 
 

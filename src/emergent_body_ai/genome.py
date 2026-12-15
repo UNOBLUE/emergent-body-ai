@@ -250,6 +250,41 @@ class Genome:
 
         return child
 
+    def genetic_distance(self, other: Genome) -> float:
+        """Compute normalized ecological, morphological, and neural distance in [0.0, ~1.2]."""
+        pred_diff = abs(self.predation_trait - other.predation_trait)
+        desic_diff = abs(self.desiccation_resistance - other.desiccation_resistance)
+        app_diff = 0.0 if self.appendage_type == other.appendage_type else 1.0
+        seg_diff = abs(self.num_segments - other.num_segments) / 4.0
+        neu_diff = abs(self.num_neurons - other.num_neurons) / 8.0
+
+        shared_n = min(self.num_neurons, other.num_neurons)
+        shared_in = min(self.num_inputs, other.num_inputs)
+        w_sum = 0.0
+        w_cnt = 0
+        for i in range(shared_n):
+            for j in range(shared_n):
+                w_sum += abs(self.weights[i][j] - other.weights[i][j])
+                w_cnt += 1
+            for k in range(shared_in):
+                w_sum += abs(self.input_weights[i][k] - other.input_weights[i][k])
+                w_cnt += 1
+        weight_diff = min(1.0, (w_sum / max(1, w_cnt)) / 3.0)
+
+        return round(
+            0.30 * pred_diff
+            + 0.20 * desic_diff
+            + 0.20 * app_diff
+            + 0.12 * seg_diff
+            + 0.08 * neu_diff
+            + 0.25 * weight_diff,
+            4,
+        )
+
+    def can_crossover(self, partner: Genome, max_distance: float = 0.38) -> bool:
+        """Return True if partner is genetically close enough to interbreed (reproductive isolation)."""
+        return self.genetic_distance(partner) <= max_distance
+
     def mutate(
         self,
         rng: random.Random,

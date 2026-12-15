@@ -329,6 +329,7 @@ def run_daily_cycle(
     local_step = 0
     predation_events_in_cycle = 0
     crossover_events_in_cycle = 0
+    isolation_blocks_in_cycle = 0
     mut_rate = 0.15 * cp.env_params.mutation_rate_boost
     frame_stride = max(2, (epochs * epoch_steps) // 120)
     trace_stride = max(10, (epochs * epoch_steps) // 36)
@@ -346,6 +347,7 @@ def run_daily_cycle(
         is_final_epoch = epoch_idx == epochs - 1
         births_in_epoch = 0
         epoch_drives: list[float] = []
+        epoch_step_dists: list[float] = []
         visited_cells: set[tuple[int, int]] = set()
 
         for _ in range(epoch_steps):
@@ -416,9 +418,10 @@ def run_daily_cycle(
                 org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
                     org.body.x, org.body.y, body_radius=org.body.effective_body_width
                 )
+                step_d = math.hypot(org.body.x - prev_x, org.body.y - prev_y)
+                epoch_step_dists.append(step_d)
                 if is_final_epoch:
                     new_x, new_y = org.body.x, org.body.y
-                    step_d = math.hypot(new_x - prev_x, new_y - prev_y)
                     if org.agent_id not in track_start:
                         track_start[org.agent_id] = (prev_x, prev_y)
                         track_path[org.agent_id] = 0.0
@@ -514,7 +517,7 @@ def run_daily_cycle(
                     cp.max_generation = max(cp.max_generation, offspring_state.generation)
                     base_genome = org.genome
                     if rng.random() < 0.35:
-                        nearby_mates = [
+                        nearby_candidates = [
                             cand
                             for cand in organisms
                             if cand.agent_id != org.agent_id
@@ -523,10 +526,15 @@ def run_daily_cycle(
                             and abs(cand.body.y - oy) <= 3.0
                             and (cand.body.x - ox) ** 2 + (cand.body.y - oy) ** 2 <= 9.0
                         ]
-                        if nearby_mates:
-                            mate = rng.choice(nearby_mates)
+                        compatible_mates = [
+                            cand for cand in nearby_candidates if org.genome.can_crossover(cand.genome)
+                        ]
+                        if compatible_mates:
+                            mate = rng.choice(compatible_mates)
                             base_genome = org.genome.crossover(mate.genome, rng)
                             crossover_events_in_cycle += 1
+                        elif nearby_candidates:
+                            isolation_blocks_in_cycle += 1
                     child_genome = base_genome.mutate(
                         rng,
                         mutation_rate=min(0.45, mut_rate * base_genome.mutation_rate_modifier),
@@ -700,6 +708,11 @@ def run_daily_cycle(
             ) if organisms else 0.0,
             occupied_zones=len({env.zone_at(o.body.x, o.body.y) for o in organisms}) if organisms else 0,
             trophic_guild_count=len({trophic_guild(o.genome.predation_trait) for o in organisms}) if organisms else 0,
+            mean_mobility=round(
+                (sum(epoch_step_dists) / len(epoch_step_dists) if epoch_step_dists else 0.0)
+                + _evaluate_steering_gain(organisms, sample_limit=15),
+                4,
+            ),
         )
         analysis = EvolutionStateEstimator.analyze(evo_state, prev_evo_state)
         regimes_seen.append(analysis.regime)
@@ -847,6 +860,7 @@ def run_daily_cycle(
         "predator_count": predator_count,
         "predation_events": predation_events_in_cycle,
         "crossover_events": crossover_events_in_cycle,
+        "reproductive_isolation_blocks": isolation_blocks_in_cycle,
         "dominant_lineage": dominant_lineage_desc,
         "evolution_news": news_items,
         "map_elites_coverage": round(archive.coverage(), 4),
@@ -985,14 +999,14 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"## 3. 進化サマリー\n"
         f"- **累計エポック / ステップ**: `{s['total_epochs']}` epochs / `{s['total_steps']}` steps\n"
         f"- **生存個体数 / 個体数上限 / 累計出生数 / 最大世代**: `{s['population']}` / `{ep.get('max_population', 40)}` / `{s['total_births']}` / `{s['max_generation']}`\n"
-        f"- **遺伝子交叉発生数**: `{s.get('crossover_events', 0)}` 回\n"
+        f"- **遺伝子交叉発生数 / 生殖的隔離ブロック**: `{s.get('crossover_events', 0)}` 回 / `{s.get('reproductive_isolation_blocks', 0)}` 回\n"
         f"- **推定レジーム / 停滞連続数**: `{s['regime']}` (stagnation_streak=`{s['stagnation_streak']}`)\n"
         f"- **制御戦略 / 生物史イベント**: `{s['strategy']}` / `{s['active_event']}` (Stage `{ep.get('event_stage', 1)}`)\n"
         f"- **付属肢分布**: `{s['appendage_distribution']}`\n"
         f"- **生息域分布 (海/浅瀬/陸)**: `{s.get('zone_distribution', {})}` (平均成長度: `{s.get('mean_growth_scale', 1.0)}`, 平均寿命上限: `{s.get('mean_lifespan_limit', 450)}`)\n"
         f"- **反映された指示**: {s['applied_directive']}\n\n"
         f"## 4. 次回に向けた環境パラメータ\n"
-        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`, `max_population={ep.get('max_population', 40)}`\n"
+        f"- `base_temp={ep['base_temp']}`, `temp_gradient_x={ep['temp_gradient_x']}`, `max_nutrients={ep['max_nutrients']}`, `obstacle_count={ep.get('obstacle_count', 0)}`, `max_population={ep.get('max_population', 40)}`, `arena={ep.get('arena_width', 80.0)}x{ep.get('arena_height', 50.0)}`\n"
         f"- `viscosity={ep['viscosity']}`, `ground_friction={ep['ground_friction']}`, `gravity={ep['gravity']}`, `desiccation_hazard={ep['desiccation_hazard']}`\n\n"
         f"---\n\n"
         f"### メール返信による指示方法\n"

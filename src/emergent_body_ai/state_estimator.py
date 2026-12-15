@@ -22,6 +22,7 @@ class EvolutionState:
     mean_plasticity: float
     occupied_zones: int = 1
     trophic_guild_count: int = 1
+    mean_mobility: float = 0.0
 
     def to_dict(self) -> dict[str, float | int]:
         return asdict(self)
