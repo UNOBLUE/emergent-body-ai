@@ -58,6 +58,7 @@ class EnvironmentConfig:
     patchy_nutrients: bool = False
     patch_radius: float = 5.5
     nutrient_regen_rate: float = 1.0  # Fraction of max_nutrients spawned per call (1.0 = full refill)
+    dynamic_hazards: bool = False
 
 
 @dataclass
@@ -319,6 +320,29 @@ class Environment2D:
         mid_x = self.config.width / 2.0
         temp = self.config.base_temp + seasonal_offset + (x - mid_x) * self.config.temp_gradient_x
         return min(1.0, max(0.0, temp))
+
+    def temporal_hazard_at(self, x: float, y: float, step: int) -> float:
+        """Return time-varying spatial hazard (moving stress plume + tidal rhythm) when enabled."""
+        if not self.config.dynamic_hazards:
+            return 0.0
+        w = max(1.0, self.config.width)
+        h = max(1.0, self.config.height)
+        # Slowly migrating thermal/desiccation anomaly across the arena
+        cx = w * (0.50 + 0.30 * math.sin(2.0 * math.pi * step / 150.0))
+        cy = h * (0.50 + 0.30 * math.cos(2.0 * math.pi * step / 110.0))
+        dist = math.hypot(x - cx, y - cy)
+        plume_radius = 7.5
+        plume_hazard = 0.004 * max(0.0, 1.0 - dist / plume_radius)
+
+        # Tidal rhythm modulates shallows/terrestrial exposure over a 60-step cycle
+        tide_phase = 0.5 * (1.0 + math.sin(2.0 * math.pi * step / 60.0))
+        zone = self.zone_at(x, y)
+        tidal_hazard = 0.0
+        if zone == "shallows":
+            tidal_hazard = 0.0015 * tide_phase
+        elif zone == "terrestrial":
+            tidal_hazard = 0.0022 * tide_phase
+        return plume_hazard + tidal_hazard
 
     def sense_at(self, x: float, y: float) -> SensoryReading:
         """Sample chemical and thermal sensory inputs at (x, y)."""

@@ -65,6 +65,7 @@ class EnvironmentParameters:
             patchy_nutrients=base.patchy_nutrients,
             patch_radius=base.patch_radius,
             nutrient_regen_rate=base.nutrient_regen_rate,
+            dynamic_hazards=base.dynamic_hazards,
         )
 
     def to_dict(self) -> dict[str, object]:

@@ -224,6 +224,30 @@ class Genome:
                 if rng.random() < 0.5:
                     child.output_weights[m_idx][j] = partner.output_weights[m_idx][j]
 
+        # Preserve larger-brain capacity when crossing over with a more complex partner
+        if partner.num_neurons > child.num_neurons and rng.random() < 0.5:
+            old_n = child.num_neurons
+            target_n = partner.num_neurons
+            for i in range(old_n):
+                child.weights[i].extend(
+                    partner.weights[i][old_n:target_n]
+                    if i < len(partner.weights)
+                    else [0.0] * (target_n - old_n)
+                )
+            for i in range(old_n, target_n):
+                p_row = partner.weights[i] if i < len(partner.weights) else [0.0] * target_n
+                child.weights.append(list(p_row[:target_n]))
+                child.taus.append(partner.taus[i] if i < len(partner.taus) else 1.0)
+                child.biases.append(partner.biases[i] if i < len(partner.biases) else 0.0)
+                p_in = partner.input_weights[i] if i < len(partner.input_weights) else []
+                in_row = [p_in[k] if k < len(p_in) else 0.0 for k in range(child.num_inputs)]
+                child.input_weights.append(in_row)
+            for m_idx in range(len(child.output_weights)):
+                p_out = partner.output_weights[m_idx] if m_idx < len(partner.output_weights) else []
+                for j in range(old_n, target_n):
+                    child.output_weights[m_idx].append(p_out[j] if j < len(p_out) else rng.gauss(0.0, 0.01))
+            child.num_neurons = target_n
+
         return child
 
     def mutate(
@@ -342,19 +366,19 @@ class Genome:
                     child.input_weights[r_idx][i_idx] + rng.gauss(0.0, 0.20), -4.0, 4.0
                 )
 
-            # Gradual neuron count change (+/- 1 only, weak initial coupling)
-            if rng.random() < mutation_rate * 0.08:
-                delta_n = rng.choice([-1, 1])
+            # Gradual neuron count change (+/- 1 only, near-neutral output coupling to preserve existing behavior)
+            if rng.random() < mutation_rate * 0.12:
+                delta_n = 1 if rng.random() < 0.60 else -1
                 new_n = int(_clamp(child.num_neurons + delta_n, min_neurons, max_neurons))
                 if new_n > child.num_neurons:
                     for row in child.weights:
-                        row.append(rng.gauss(0.0, 0.12))
+                        row.append(rng.gauss(0.0, 0.02))
                     child.weights.append([rng.gauss(0.0, 0.12) for _ in range(new_n)])
                     child.taus.append(rng.uniform(0.5, 2.5))
                     child.biases.append(rng.gauss(0.0, 0.2))
                     child.input_weights.append([rng.gauss(0.0, 0.15) for _ in range(child.num_inputs)])
                     for row in child.output_weights:
-                        row.append(rng.gauss(0.0, 0.12))
+                        row.append(rng.gauss(0.0, 0.01))
                     child.num_neurons = new_n
                 elif new_n < child.num_neurons:
                     child.num_neurons = new_n
@@ -473,7 +497,7 @@ class Genome:
             "limb": 0.10,
         }
         size_cost = 0.08 * max(0, self.num_segments - 4) + 0.35 * max(0.0, self.body_width - 0.25)
-        brain_cost = 0.03 * max(0, self.num_neurons - 6)
+        brain_cost = 0.012 * max(0, self.num_neurons - 10)
         dev = 1.0 if self.appendage_type == "none" else min(1.0, max(0.2, self.appendage_development))
         app_cost = appendage_costs.get(self.appendage_type, 0.0) * dev
         trait_cost = (
