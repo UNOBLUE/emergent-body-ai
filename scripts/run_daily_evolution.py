@@ -117,13 +117,14 @@ def _build_organism(
     )
 
 
-def _evaluate_steering_gain(organisms: list[DailyOrganism], sample_limit: int = 30) -> float:
-    """Measure mean left-vs-right motor steering responsiveness to lateral food cues."""
+def _evaluate_steering_metrics(organisms: list[DailyOrganism], sample_limit: int = 30) -> tuple[float, float]:
+    """Measure (mean |steer(L)-steer(R)|, mean signed steer(L)-steer(R) toward food)."""
     if not organisms:
-        return 0.0
+        return 0.0, 0.0
     stride = max(1, len(organisms) // sample_limit)
     sample = organisms[::stride][:sample_limit]
-    gains: list[float] = []
+    abs_gains: list[float] = []
+    signed_gains: list[float] = []
     for org in sample:
         g = org.genome
         responses: list[float] = []
@@ -140,8 +141,16 @@ def _evaluate_steering_gain(organisms: list[DailyOrganism], sample_limit: int = 
                 brain.step(vec, dt=0.1)
             lm, rm = brain.motor_outputs(g.num_segments)
             responses.append(sum(l - r for l, r in zip(lm, rm)) / max(1, len(lm)))
-        gains.append(abs(responses[0] - responses[1]))
-    return round(sum(gains) / len(gains), 4)
+        diff = responses[0] - responses[1]
+        abs_gains.append(abs(diff))
+        signed_gains.append(diff)
+    return round(sum(abs_gains) / len(abs_gains), 4), round(sum(signed_gains) / len(signed_gains), 4)
+
+
+def _evaluate_steering_gain(organisms: list[DailyOrganism], sample_limit: int = 30) -> float:
+    """Measure mean left-vs-right motor steering responsiveness to lateral food cues."""
+    abs_gain, _ = _evaluate_steering_metrics(organisms, sample_limit=sample_limit)
+    return abs_gain
 
 
 def _morph_diversity(organisms: list[DailyOrganism]) -> float:
@@ -542,6 +551,7 @@ def run_daily_cycle(
                         mutate_morphology=True,
                         mutate_neural_structure=True,
                         max_segments=7,
+                        max_neurons=24,
                     )
                     ox, oy = env.clamp_position(
                         org.body.x + rng.uniform(-0.6, 0.6),
@@ -744,7 +754,7 @@ def run_daily_cycle(
     ]
     motion_straightness = round(sum(straightness_vals) / len(straightness_vals), 4) if straightness_vals else 0.0
     foraging_alignment = round(align_sum / align_count, 4) if align_count > 0 else 0.0
-    steering_gain = _evaluate_steering_gain(organisms)
+    steering_gain, steering_toward = _evaluate_steering_metrics(organisms)
     cp.day_count += 1
     cp.organisms = [
         SavedOrganism(
@@ -871,6 +881,7 @@ def run_daily_cycle(
         "motion_straightness": motion_straightness,
         "foraging_alignment": foraging_alignment,
         "steering_gain": steering_gain,
+        "steering_toward": steering_toward,
         **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
@@ -990,7 +1001,8 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n"
         f"| **移動 直進度 (Straightness)** | {_delta_str(s, prev, 'motion_straightness', 3)} |\n"
         f"| **目標追跡度 (Foraging Alignment)** | {_delta_str(s, prev, 'foraging_alignment', 3)} |\n"
-        f"| **操舵応答度 (Steering Gain)** | {_delta_str(s, prev, 'steering_gain', 4)} |\n\n"
+        f"| **操舵応答度 (Steering Gain)** | {_delta_str(s, prev, 'steering_gain', 4)} |\n"
+        f"| **餌方向操舵 (Steering Toward)** | {_delta_str(s, prev, 'steering_toward', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"
