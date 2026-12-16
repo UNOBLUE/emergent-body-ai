@@ -523,7 +523,7 @@ def test_io_plasticity_and_stronger_hazard_competition() -> None:
         trophic_guild_count=3,
     )
     next_p = ctrl.propose(p, s, EvolutionStateEstimator.analyze(s, s), rng)
-    assert next_p.max_nutrients == 140
+    assert next_p.max_nutrients == 139
 
 
 def test_reproductive_isolation_and_dynamic_arena_size(tmp_path: Path) -> None:
