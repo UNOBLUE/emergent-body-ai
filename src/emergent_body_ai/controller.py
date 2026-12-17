@@ -450,8 +450,15 @@ class EnvironmentController:
             next_cap = current.max_population
 
         next_nutrients = current.max_nutrients
-        nut_ceiling = int(next_cap * 0.45) if next_cap >= 150 else int(next_cap * 0.75)
+        nut_floor = max(85, int(next_cap * 0.45))
+        nut_ceiling = max(nut_floor + 4, int(next_cap * 0.48)) if next_cap >= 150 else int(next_cap * 0.75)
         if (
+            current.max_nutrients < nut_floor
+            and fill_ratio >= 0.85
+            and current.active_event not in ("snowball_earth", "meteor_impact")
+        ):
+            next_nutrients = min(nut_floor, current.max_nutrients + 2)
+        elif (
             next_cap > current.max_population
             and fill_ratio >= 0.88
             and state.mean_drive <= 0.16
@@ -465,9 +472,9 @@ class EnvironmentController:
             and fill_ratio >= 0.92
             and state.mean_drive <= 0.22
             and current.active_event not in ("oxygen_surge", "cambrian_explosion")
-            and current.max_nutrients > max(60, int(next_cap * 0.36))
+            and current.max_nutrients > nut_floor
         ):
-            next_nutrients = max(60, current.max_nutrients - 2)
+            next_nutrients = max(nut_floor, current.max_nutrients - 2)
 
         next_w, next_h = compute_dynamic_arena_size(current, state)
         return EnvironmentParameters(

@@ -358,20 +358,29 @@ class Environment2D:
         )
 
     def chemical_gradient_at(self, x: float, y: float) -> tuple[float, float, float]:
-        """Return unit direction (dx, dy) toward nearest nutrient and signal intensity."""
+        """Return unit direction (dx, dy) along summed multi-source chemotaxis field and signal intensity."""
         if not self.nutrients:
             return 0.0, 0.0, 0.0
-        nearest = min(
-            self.nutrients,
-            key=lambda n: (n.x - x) * (n.x - x) + (n.y - y) * (n.y - y),
-        )
-        dx = nearest.x - x
-        dy = nearest.y - y
-        dist = math.hypot(dx, dy)
-        if dist < 1e-9:
-            return 0.0, 0.0, 1.0
-        intensity = 1.0 / (1.0 + dist)
-        return dx / dist, dy / dist, intensity
+        gx = 0.0
+        gy = 0.0
+        on_source = False
+        for n in self.nutrients:
+            dx = n.x - x
+            dy = n.y - y
+            d2 = dx * dx + dy * dy
+            if d2 < 1e-12:
+                on_source = True
+                continue
+            dist = math.sqrt(d2)
+            weight = (max(0.1, n.amount) / 0.45) / (1.0 + d2 * 0.04)
+            gx += weight * (dx / dist)
+            gy += weight * (dy / dist)
+
+        mag = math.hypot(gx, gy)
+        if mag < 1e-9:
+            return (0.0, 0.0, 1.0) if on_source else (0.0, 0.0, 0.0)
+        intensity = 1.0 if on_source else min(1.0, mag / (0.8 + mag))
+        return gx / mag, gy / mag, intensity
 
     def forage(self, x: float, y: float, reach: float = 1.2) -> float:
         """Consume any nutrient within reach and return total energy gained."""

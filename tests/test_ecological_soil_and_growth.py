@@ -585,6 +585,46 @@ def test_reproductive_isolation_and_dynamic_arena_size(tmp_path: Path) -> None:
     assert "arena_width" in res["env_params"]  # type: ignore[operator]
 
 
+def test_summed_chemotaxis_field_and_nutrient_floor_recovery() -> None:
+    from emergent_body_ai.controller import EnvironmentController, EnvironmentParameters
+    from emergent_body_ai.state_estimator import EvolutionState, EvolutionStateEstimator
+
+    # 1. Dense nutrient cluster on the right (+x) outweighs a single stray nutrient on the left (-x)
+    env = Environment2D(config=EnvironmentConfig(width=40.0, height=20.0))
+    env.nutrients = [
+        NutrientSource(x=17.0, y=10.0, amount=0.45),  # 3u west (stray)
+        NutrientSource(x=24.0, y=10.0, amount=0.45),  # 4u east (cluster)
+        NutrientSource(x=24.5, y=10.3, amount=0.45),
+        NutrientSource(x=24.5, y=9.7, amount=0.45),
+    ]
+    dx, dy, intensity = env.chemical_gradient_at(20.0, 10.0)
+    assert dx > 0.85
+    assert abs(dy) < 0.2
+    assert intensity > 0.3
+
+    # 2. Thriving state with depleted nutrients (60) recovers toward healthy floor (>=85)
+    ctrl = EnvironmentController(strategy="adaptive")
+    p = EnvironmentParameters(max_population=163, max_nutrients=60, active_event="climate_oscillation")
+    s = EvolutionState(
+        epoch=632,
+        population=163,
+        births_in_epoch=120,
+        mean_fitness=0.88,
+        mean_drive=0.10,
+        genetic_diversity=1.05,
+        morphological_diversity=0.5,
+        mean_complexity=2.1,
+        map_elites_coverage=0.84,
+        spatial_coverage=0.90,
+        mean_plasticity=0.02,
+        occupied_zones=3,
+        trophic_guild_count=1,
+        mean_mobility=0.6,
+    )
+    next_p = ctrl.propose(p, s, EvolutionStateEstimator.analyze(s, s), random.Random(11))
+    assert next_p.max_nutrients == 62
+
+
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
     cp_path = tmp_path / "cp_eco.json"
     res = run_daily_cycle(checkpoint_path=cp_path, epochs=1, epoch_steps=15, seed_base=55)
