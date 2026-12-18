@@ -426,15 +426,20 @@ class Environment2D:
             return 0.0, 0.0, 1.0
         return dx / dist, dy / dist, proximity
 
-    def resolve_obstacle_collision(
+    def _resolve_obstacle_overlap(
         self,
         x: float,
         y: float,
+        heading: float | None = None,
         body_radius: float = 0.25,
-    ) -> tuple[float, float, float]:
-        """Push coordinates out of any overlapping obstacle and return (nx, ny, impact)."""
+    ) -> tuple[float, float, float, float]:
+        """Push coordinates out of overlapping obstacles and optionally deflect heading."""
         nx, ny = x, y
         impact = 0.0
+        vx = math.cos(heading) if heading is not None else 0.0
+        vy = math.sin(heading) if heading is not None else 0.0
+        deflected = False
+
         for obs in self.obstacles:
             dx = nx - obs.x
             dy = ny - obs.y
@@ -442,14 +447,44 @@ class Environment2D:
             min_dist = obs.radius + body_radius
             if dist < min_dist:
                 if dist < 1e-9:
-                    nx = obs.x + min_dist
-                    ny = obs.y
+                    unx, uny = 1.0, 0.0
                 else:
-                    nx = obs.x + (dx / dist) * min_dist
-                    ny = obs.y + (dy / dist) * min_dist
+                    unx, uny = dx / dist, dy / dist
+                nx = obs.x + unx * min_dist
+                ny = obs.y + uny * min_dist
                 impact = max(impact, min(1.0, (min_dist - dist) / max(0.1, min_dist)))
+                if heading is not None:
+                    dot = vx * unx + vy * uny
+                    if dot < 0.0:
+                        vx -= 1.6 * dot * unx
+                        vy -= 1.6 * dot * uny
+                        deflected = True
+
         cx, cy = self.clamp_position(nx, ny)
+        if heading is None:
+            return cx, cy, 0.0, impact
+        new_heading = math.atan2(vy, vx) % (2.0 * math.pi) if (deflected and math.hypot(vx, vy) > 1e-9) else heading
+        return cx, cy, new_heading, impact
+
+    def resolve_obstacle_collision(
+        self,
+        x: float,
+        y: float,
+        body_radius: float = 0.25,
+    ) -> tuple[float, float, float]:
+        """Push coordinates out of any overlapping obstacle and return (nx, ny, impact)."""
+        cx, cy, _, impact = self._resolve_obstacle_overlap(x, y, heading=None, body_radius=body_radius)
         return cx, cy, impact
+
+    def resolve_obstacle_collision_with_heading(
+        self,
+        x: float,
+        y: float,
+        heading: float,
+        body_radius: float = 0.25,
+    ) -> tuple[float, float, float, float]:
+        """Push out of overlapping obstacles, deflect heading away, and return (nx, ny, new_heading, impact)."""
+        return self._resolve_obstacle_overlap(x, y, heading=heading, body_radius=body_radius)
 
     def shift_environment(
         self,

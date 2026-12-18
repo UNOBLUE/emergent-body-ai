@@ -424,8 +424,11 @@ def run_daily_cycle(
                     org.body.heading,
                     margin=org.body.effective_body_width,
                 )
-                org.body.x, org.body.y, obs_impact = env.resolve_obstacle_collision(
-                    org.body.x, org.body.y, body_radius=org.body.effective_body_width
+                org.body.x, org.body.y, org.body.heading, obs_impact = env.resolve_obstacle_collision_with_heading(
+                    org.body.x,
+                    org.body.y,
+                    org.body.heading,
+                    body_radius=org.body.effective_body_width,
                 )
                 step_d = math.hypot(org.body.x - prev_x, org.body.y - prev_y)
                 epoch_step_dists.append(step_d)
@@ -483,7 +486,8 @@ def run_daily_cycle(
                     maturation_age=phys_cfg.maturation_age,
                     min_reproduction_age=phys_cfg.min_reproduction_age,
                 )
-                org.state.step_metabolism(movement_cost=movement_cost, config=step_cfg)
+                collision_energy_cost = 0.006 * obs_impact + 0.003 * wall_impact
+                org.state.step_metabolism(movement_cost=movement_cost + collision_energy_cost, config=step_cfg)
                 ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
                 maturity_val = org.state.maturity(step_cfg)
                 eff_desiccation = min(
@@ -494,8 +498,8 @@ def run_daily_cycle(
                 if kin_nearby:
                     hazard *= 0.80
                 hazard += (
-                    0.015 * obs_impact
-                    + 0.005 * wall_impact
+                    0.045 * obs_impact
+                    + 0.025 * wall_impact
                     + env.temporal_hazard_at(org.body.x, org.body.y, cp.total_steps)
                 )
                 org.state.apply_environmental_effects(ambient_temp=ambient, hazard=hazard, config=step_cfg)
