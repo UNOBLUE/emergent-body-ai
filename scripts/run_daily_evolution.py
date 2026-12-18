@@ -899,6 +899,9 @@ def run_daily_cycle(
         unseen_survival_rate=float(unseen["unseen_survival_rate"]),
         reversal_learning_advantage=float(cognitive["reversal_learning_advantage"]),
         goal_conflict_score=float(cognitive["goal_conflict_score"]),
+        predator_count=int(summary["predator_count"]),  # type: ignore[arg-type]
+        isolation_blocks=int(summary["reproductive_isolation_blocks"]),  # type: ignore[arg-type]
+        foraging_alignment=float(summary["foraging_alignment"]),  # type: ignore[arg-type]
     )
     recommended_event = event_advice.event
     summary["recommended_event"] = recommended_event

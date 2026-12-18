@@ -568,6 +568,9 @@ def advise_macro_event(
     unseen_survival_rate: float,
     reversal_learning_advantage: float,
     goal_conflict_score: float,
+    predator_count: int | None = None,
+    isolation_blocks: int | None = None,
+    foraging_alignment: float | None = None,
 ) -> EventRecommendation:
     """Diagnose current metrics and advise whether to hold or apply a biological-history event."""
     # 1. Extinction / severe stress guard
@@ -644,6 +647,49 @@ def advise_macro_event(
                 reason=(
                     f"イベント({env_params.active_event} / Stage {env_params.event_stage})継続中に停滞が{stagnation_streak}エポック続いているため、"
                     "いったん「イベント解除」して次の適応フェーズへ移ることを推奨します。"
+                ),
+            )
+        if env_params.active_event == "terrestrial_bloom" and (
+            (predator_count is not None and predator_count == 0) or genetic_diversity < 0.70
+        ):
+            return EventRecommendation(
+                action="trigger",
+                event="tidal_shallows",
+                command=EVENT_COMMANDS["tidal_shallows"],
+                reason=(
+                    f"「植物上陸」下で多様性({genetic_diversity:.2f})または捕食生態({predator_count})が縮小しているため、"
+                    "境界ニッチと種分化を促す「干潟」への切り替えを推奨します。"
+                ),
+            )
+        if (
+            foraging_alignment is not None
+            and foraging_alignment < 0.0
+            and population >= 60
+            and env_params.max_nutrients > 80
+        ):
+            return EventRecommendation(
+                action="adjust",
+                event=None,
+                command="栄養減",
+                reason=(
+                    f"個体数({population})が十分ある状態で目標追跡度({foraging_alignment:+.4f})が負に傾いているため、"
+                    "無目的移動を抑えて採餌淘汰圧を強める「栄養減」を推奨します。"
+                ),
+            )
+        if (
+            predator_count is not None
+            and isolation_blocks is not None
+            and predator_count == 0
+            and isolation_blocks == 0
+            and env_params.active_event != "tidal_shallows"
+        ):
+            return EventRecommendation(
+                action="trigger",
+                event="tidal_shallows",
+                command=EVENT_COMMANDS["tidal_shallows"],
+                reason=(
+                    "捕食個体(0)と生殖的隔離(0)がともに消失し単一化が進んでいるため、"
+                    "環境境界を作って再分化を促す「干潟」を推奨します。"
                 ),
             )
         return EventRecommendation(

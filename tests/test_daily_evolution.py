@@ -452,3 +452,40 @@ def test_nonlinear_speed_movement_cost() -> None:
     assert dist_fast > 2.0 * dist_slow
     assert ((cost_fast - cost_zero) / dist_fast) > ((cost_slow - cost_zero) / dist_slow)
 
+
+def test_advise_macro_event_ecological_and_foraging_triggers() -> None:
+    from emergent_body_ai.controller import EnvironmentParameters, advise_macro_event
+
+    # 1. Under terrestrial_bloom, collapsing predator_count or diversity recommends tidal_shallows
+    rec_land = advise_macro_event(
+        stagnation_streak=0,
+        env_params=EnvironmentParameters(active_event="terrestrial_bloom", event_stage=1, max_nutrients=105),
+        population=210,
+        genetic_diversity=0.65,
+        map_elites_coverage=0.84,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.001,
+        goal_conflict_score=0.78,
+        predator_count=0,
+        isolation_blocks=5,
+        foraging_alignment=0.02,
+    )
+    assert rec_land.command == "干潟"
+
+    # 2. Negative foraging_alignment with high population & nutrients recommends 栄養減
+    rec_forage = advise_macro_event(
+        stagnation_streak=0,
+        env_params=EnvironmentParameters(active_event="tidal_shallows", event_stage=1, max_nutrients=100),
+        population=220,
+        genetic_diversity=0.85,
+        map_elites_coverage=0.84,
+        unseen_survival_rate=1.0,
+        reversal_learning_advantage=0.001,
+        goal_conflict_score=0.78,
+        predator_count=5,
+        isolation_blocks=10,
+        foraging_alignment=-0.015,
+    )
+    assert rec_forage.command == "栄養減"
+
+
