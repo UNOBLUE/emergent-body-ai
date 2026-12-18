@@ -151,12 +151,14 @@ class SegmentedBody:
         self.total_distance += step_dist
 
         # Dragging a limbless or finned body on land consumes extra metabolic effort;
-        # holding a rigid C-bend posture also costs mild isometric tension
+        # holding a rigid C-bend posture also costs mild isometric tension, and
+        # high-speed sprinting incurs quadratic fluid/inertial drag cost.
         drag_effort_mult = 1.0 + (1.2 * ground_friction if self.appendage_type in ("none", "fin") else 0.2 * ground_friction)
         bend_cost = 0.0003 * bend_ratio * bend_ratio
         movement_cost = (
-            0.0012 * (effort / max(1, num_joints)) * drag_effort_mult
+            0.0018 * (effort / max(1, num_joints)) * drag_effort_mult
             + 0.002 * step_dist
+            + 0.010 * step_dist * step_dist
             + bend_cost
         ) * (0.7 + 0.3 * self.growth_scale)
         return dx, dy, movement_cost

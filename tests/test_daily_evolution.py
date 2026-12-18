@@ -401,3 +401,54 @@ def test_ecosystem_and_niche_driven_dynamic_carrying_capacity() -> None:
     assert p_capped.max_population == MAX_POPULATION_CAP
     p_food_capped = apply_directive_to_params(EnvironmentParameters(max_nutrients=MAX_NUTRIENTS_CAP), d_food)
     assert p_food_capped.max_nutrients == MAX_NUTRIENTS_CAP
+
+
+def test_obstacle_collision_deflects_heading() -> None:
+    import math
+    from emergent_body_ai.environment import Environment2D, EnvironmentConfig, Obstacle
+
+    env = Environment2D(config=EnvironmentConfig(width=20.0, height=20.0))
+    env.obstacles = [Obstacle(x=10.0, y=10.0, radius=1.0)]
+
+    # Moving toward obstacle center from the left (heading=0) should deflect away (around pi)
+    nx, ny, nh, impact = env.resolve_obstacle_collision_with_heading(9.2, 10.0, heading=0.0, body_radius=0.25)
+    assert nx <= 8.76
+    assert impact > 0.0
+    assert abs(math.cos(nh) - (-1.0)) < 1e-6
+
+    # Glancing hit from bottom-left moving right-up should deflect outward
+    _, _, nh_glance, impact_glance = env.resolve_obstacle_collision_with_heading(
+        9.4, 9.2, heading=0.4, body_radius=0.25
+    )
+    assert impact_glance > 0.0
+    assert nh_glance != 0.4
+
+    # Already moving away from obstacle center keeps heading unchanged
+    _, _, nh_away, impact_away = env.resolve_obstacle_collision_with_heading(
+        8.9, 10.0, heading=math.pi, body_radius=0.25
+    )
+    assert impact_away > 0.0
+    assert abs(nh_away - math.pi) < 1e-9
+
+
+def test_nonlinear_speed_movement_cost() -> None:
+    from emergent_body_ai.body import SegmentedBody
+
+    slow = SegmentedBody(x=0.0, y=0.0, appendage_type="limb")
+    fast = SegmentedBody(x=0.0, y=0.0, appendage_type="limb")
+
+    # With identical neural effort, higher speed incurs super-linear drag cost per unit distance
+    _, _, cost_zero = SegmentedBody(x=0.0, y=0.0, appendage_type="limb").step_physics(
+        [0.8, 0.8, 0.8], [0.8, 0.8, 0.8], muscle_strength=0.0, viscosity=0.45, dt=0.1
+    )
+    dx_slow, dy_slow, cost_slow = slow.step_physics(
+        [0.8, 0.8, 0.8], [0.8, 0.8, 0.8], muscle_strength=0.6, viscosity=0.45, dt=0.1
+    )
+    dx_fast, dy_fast, cost_fast = fast.step_physics(
+        [0.8, 0.8, 0.8], [0.8, 0.8, 0.8], muscle_strength=1.6, viscosity=0.45, dt=0.1
+    )
+    dist_slow = (dx_slow**2 + dy_slow**2) ** 0.5
+    dist_fast = (dx_fast**2 + dy_fast**2) ** 0.5
+    assert dist_fast > 2.0 * dist_slow
+    assert ((cost_fast - cost_zero) / dist_fast) > ((cost_slow - cost_zero) / dist_slow)
+
