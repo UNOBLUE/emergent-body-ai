@@ -751,6 +751,11 @@ def run_daily_cycle(
         if organisms
         else 0.0
     )
+    mean_prediction_error = (
+        round(sum(o.brain.ema_prediction_error for o in organisms) / len(organisms), 6)
+        if organisms
+        else 0.0
+    )
     straightness_vals = [
         math.hypot(track_last[aid][0] - track_start[aid][0], track_last[aid][1] - track_start[aid][1]) / track_path[aid]
         for aid in track_start
@@ -882,6 +887,7 @@ def run_daily_cycle(
         "unseen_survival_rate": unseen["unseen_survival_rate"],
         "unseen_mean_drive": unseen["unseen_mean_drive"],
         "mean_plasticity": mean_plasticity,
+        "mean_prediction_error": mean_prediction_error,
         "motion_straightness": motion_straightness,
         "foraging_alignment": foraging_alignment,
         "steering_gain": steering_gain,
@@ -1001,6 +1007,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **未知環境 生存率** | {_delta_str(s, prev, 'unseen_survival_rate', 3)} |\n"
         f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n"
         f"| **平均シナプス可塑性変化** | {_delta_str(s, prev, 'mean_plasticity', 4)} |\n"
+        f"| **平均感覚予測誤差** | {_delta_str(s, prev, 'mean_prediction_error', 4)} |\n"
         f"| **逆転学習 学習優位性 (ΔDrive)** | {_delta_str(s, prev, 'reversal_learning_advantage', 4)} |\n"
         f"| **目標競合 解決スコア** | {_delta_str(s, prev, 'goal_conflict_score', 4)} |\n"
         f"| **移動 直進度 (Straightness)** | {_delta_str(s, prev, 'motion_straightness', 3)} |\n"
