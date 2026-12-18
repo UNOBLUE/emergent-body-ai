@@ -452,3 +452,72 @@ def test_nonlinear_speed_movement_cost() -> None:
     assert dist_fast > 2.0 * dist_slow
     assert ((cost_fast - cost_zero) / dist_fast) > ((cost_slow - cost_zero) / dist_slow)
 
+
+def test_predictive_coding_reduces_error_and_spikes_on_surprise() -> None:
+    import random
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(101)
+    g = Genome.random(rng, num_inputs=7, num_neurons=8)
+    g.curiosity_gain = 0.8
+    brain = CTRNN(genome=g)
+
+    steady_input = [0.8, -0.4, 0.5, 0.1, -0.2, 0.0, 0.3]
+    brain.step(steady_input, dt=0.1)
+    brain.step(steady_input, dt=0.1)
+    initial_err = brain.last_prediction_error
+
+    for _ in range(60):
+        brain.step(steady_input, dt=0.1)
+    settled_err = brain.last_prediction_error
+    settled_surprise = brain.last_surprise
+    assert settled_err < initial_err
+    assert settled_surprise < 0.05
+
+    # Sudden sensory reversal spikes surprise
+    reversed_input = [-0.8, 0.9, -0.7, -0.6, 0.8, 0.9, -0.5]
+    brain.step(reversed_input, dt=0.1)
+    assert brain.last_surprise > 0.2
+
+
+def test_curiosity_surprise_amplifies_plasticity_and_genome_compat() -> None:
+    import random
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(202)
+    g_base = Genome.random(rng, num_inputs=7, num_neurons=8)
+    g_base.plasticity_enabled = True
+    g_base.learning_rate = 0.2
+    g_base.homeostatic_mod_gain = 1.5
+
+    g_flat = g_base.copy()
+    g_flat.curiosity_gain = 0.0
+    g_curious = g_base.copy()
+    g_curious.curiosity_gain = 1.2
+
+    b_flat = CTRNN(genome=g_flat)
+    b_curious = CTRNN(genome=g_curious)
+
+    steady = [0.5, 0.2, 0.4, 0.0, 0.0, 0.0, 0.2]
+    for _ in range(25):
+        b_flat.step(steady, dt=0.1)
+        b_curious.step(steady, dt=0.1)
+
+    novel = [-0.9, -0.8, 0.9, 0.7, -0.7, 0.8, 0.9]
+    b_flat.step(novel, dt=0.1)
+    b_curious.step(novel, dt=0.1)
+
+    shift_flat = b_flat.apply_plasticity(modulator=0.0, dt=0.1)
+    shift_curious = b_curious.apply_plasticity(modulator=0.0, dt=0.1)
+    assert shift_curious > shift_flat
+
+    # Backward compatibility: Genome.from_dict without curiosity_gain defaults to 0.4
+    d = g_curious.to_dict()
+    assert d["curiosity_gain"] == 1.2
+    del d["curiosity_gain"]
+    restored = Genome.from_dict(d)
+    assert restored.curiosity_gain == 0.4
+
+
