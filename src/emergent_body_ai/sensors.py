@@ -12,6 +12,13 @@ from emergent_body_ai.genome import Genome
 from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
 
 
+def _signed_lateral_factor(lat: float) -> float:
+    """Return signed lateral factor (+left, -right) preserving full magnitude on midline contact."""
+    if abs(lat) <= 0.05:
+        return 1.0 if lat >= 0.0 else -1.0
+    return math.copysign(max(0.5, min(1.0, abs(lat))), lat)
+
+
 @dataclass
 class BodySensors:
     """Computes egocentric sensory vector from environment and internal physiology."""
@@ -118,6 +125,28 @@ class BodySensors:
         sin_h = math.sin(body.heading)
         vr2 = vision_range * vision_range
 
+        # Apply signed bilateral left/right direction to near-field contact channel (index 5)
+        margin = 1.5
+        d_left = body.x
+        d_right = max(0.0, env.config.width - body.x)
+        d_bot = body.y
+        d_top = max(0.0, env.config.height - body.y)
+        nearest_wall = min(d_left, d_right, d_bot, d_top)
+        wall_prox = max(0.0, (margin - nearest_wall) / margin)
+        if nearest_wall == d_left:
+            wx, wy = -1.0, 0.0
+        elif nearest_wall == d_right:
+            wx, wy = 1.0, 0.0
+        elif nearest_wall == d_bot:
+            wx, wy = 0.0, -1.0
+        else:
+            wx, wy = 0.0, 1.0
+        odx, ody, obs_prox = env.nearest_obstacle_at(body.x, body.y)
+        if obs_prox >= wall_prox and obs_prox > 0.0:
+            base[5] = obs_prox * _signed_lateral_factor(-odx * sin_h + ody * cos_h) * genome.contact_sensitivity
+        elif wall_prox > 0.0:
+            base[5] = wall_prox * _signed_lateral_factor(-wx * sin_h + wy * cos_h) * genome.contact_sensitivity
+
         # 1-2: Nearest visible nutrient in forward/lateral egocentric frame
         rem_nut_fwd = 0.0
         rem_nut_lat = 0.0
@@ -158,8 +187,9 @@ class BodySensors:
                     # Prey (<0) on left (+lat) -> -val (steer left/toward)
                     rem_threat = prox * lat * valence
 
-        # 4: Remote obstacle ahead
+        # 4: Remote obstacle ahead with signed left/right lateral direction
         rem_obs = 0.0
+        best_obs_mag = 0.0
         for obs in env.obstacles:
             dx = obs.x - body.x
             dy = obs.y - body.y
@@ -170,7 +200,11 @@ class BodySensors:
                 fwd = ux * cos_h + uy * sin_h
                 if fwd > 0.40:
                     prox = max(0.0, 1.0 - (dist - obs.radius) / vision_range)
-                    rem_obs = max(rem_obs, fwd * prox * genome.contact_sensitivity)
+                    mag = fwd * prox * genome.contact_sensitivity
+                    if mag > best_obs_mag:
+                        best_obs_mag = mag
+                        obs_lat = -ux * sin_h + uy * cos_h
+                        rem_obs = mag * _signed_lateral_factor(obs_lat)
 
         return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs]
 

@@ -489,3 +489,66 @@ def test_advise_macro_event_ecological_and_foraging_triggers() -> None:
     assert rec_forage.command == "栄養減"
 
 
+def test_bvp_recovery_adaptation_and_compat() -> None:
+    import random
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(303)
+    g_base = Genome.random(rng, num_inputs=7, num_neurons=6)
+    g_base.adaptation_current_gain = 0.0
+    g_bvp = g_base.copy()
+    g_bvp.adaptation_current_gain = 0.8
+
+    b_base = CTRNN(genome=g_base)
+    b_bvp = CTRNN(genome=g_bvp)
+
+    constant_in = [1.0, 0.5, 0.5, 0.0, 0.0, 0.0, 0.5]
+    for _ in range(30):
+        b_base.step(constant_in, dt=0.1)
+        b_bvp.step(constant_in, dt=0.1)
+
+    assert all(w == 0.0 for w in b_base.recovery_states)
+    assert any(abs(w) > 0.0 for w in b_bvp.recovery_states)
+    assert b_bvp.states != b_base.states
+
+    b_bvp.reset_memory()
+    assert all(w == 0.0 for w in b_bvp.recovery_states)
+
+    # Backward compatibility: Genome.from_dict without adaptation_current_gain defaults to 0.0
+    d = g_bvp.to_dict()
+    assert d["adaptation_current_gain"] == 0.8
+    del d["adaptation_current_gain"]
+    restored = Genome.from_dict(d)
+    assert restored.adaptation_current_gain == 0.0
+
+
+def test_bilateral_tactile_signs_left_and_right() -> None:
+    import random
+    from emergent_body_ai.body import SegmentedBody
+    from emergent_body_ai.environment import Environment2D, EnvironmentConfig, Obstacle
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.physiology import HomeostaticState
+    from emergent_body_ai.sensors import BodySensors
+
+    rng = random.Random(404)
+    g = Genome.random(rng, num_inputs=13, num_neurons=6)
+    g.contact_sensitivity = 1.0
+    env = Environment2D(config=EnvironmentConfig(width=40.0, height=40.0))
+    env.obstacles = [Obstacle(x=20.0, y=22.0, radius=1.0)]
+
+    # Facing right (heading=0), obstacle at y=22 is to the LEFT (+)
+    b_left = SegmentedBody(x=18.8, y=20.8, heading=0.0)
+    vec_left = BodySensors.sense_with_remote(b_left, env, HomeostaticState(), g, [])
+    assert vec_left[5] > 0.0
+    assert vec_left[12] > 0.0
+
+    # Obstacle at y=18 is to the RIGHT (-)
+    env.obstacles = [Obstacle(x=20.0, y=18.0, radius=1.0)]
+    b_right = SegmentedBody(x=18.8, y=19.2, heading=0.0)
+    vec_right = BodySensors.sense_with_remote(b_right, env, HomeostaticState(), g, [])
+    assert vec_right[5] < 0.0
+    assert vec_right[12] < 0.0
+
+
+
