@@ -25,6 +25,7 @@ class CTRNN:
 
     genome: Genome
     states: list[float] = field(default_factory=list)
+    recovery_states: list[float] = field(default_factory=list)
     plastic_weights: list[list[float]] = field(default_factory=list)
     eligibility_traces: list[list[float]] = field(default_factory=list)
     plastic_input_weights: list[list[float]] = field(default_factory=list)
@@ -35,6 +36,8 @@ class CTRNN:
         n = self.genome.num_neurons
         if len(self.states) != n:
             self.states = [0.0] * n
+        if len(self.recovery_states) != n:
+            self.recovery_states = [0.0] * n
         if len(self.plastic_weights) != n:
             self.plastic_weights = [list(row) for row in self.genome.weights]
         if len(self.eligibility_traces) != n:
@@ -68,7 +71,9 @@ class CTRNN:
             for j in range(n)
         ]
 
+        adapt_gain = max(0.0, self.genome.adaptation_current_gain)
         next_states: list[float] = [0.0] * n
+        next_recovery: list[float] = [0.0] * n
         for i in range(n):
             rec_sum = 0.0
             w_row = self.plastic_weights[i]
@@ -81,10 +86,18 @@ class CTRNN:
                 ext_input += in_row[k] * inputs[k]
 
             tau = max(0.05, self.genome.taus[i])
-            dxdt = (-self.states[i] + rec_sum + ext_input) / tau
-            next_states[i] = min(15.0, max(-15.0, self.states[i] + dt * dxdt))
+            xi = self.states[i]
+            wi = self.recovery_states[i]
+            if adapt_gain > 0.0:
+                dxdt = (-xi + rec_sum + ext_input - adapt_gain * wi) / tau
+                dwdt = (xi - 0.45 * wi) / (tau * 6.0)
+                next_recovery[i] = min(10.0, max(-10.0, wi + dt * dwdt))
+            else:
+                dxdt = (-xi + rec_sum + ext_input) / tau
+            next_states[i] = min(15.0, max(-15.0, xi + dt * dxdt))
 
         self.states = next_states
+        self.recovery_states = next_recovery
         return [
             _sigmoid(self.states[i] + self.genome.biases[i])
             for i in range(n)
@@ -170,6 +183,7 @@ class CTRNN:
         """Reset lifetime learned weights, eligibility traces, and neural states."""
         n = self.genome.num_neurons
         self.states = [0.0] * n
+        self.recovery_states = [0.0] * n
         self.plastic_weights = [list(row) for row in self.genome.weights]
         self.eligibility_traces = [[0.0] * n for _ in range(n)]
         self.plastic_input_weights = [list(row) for row in self.genome.input_weights]

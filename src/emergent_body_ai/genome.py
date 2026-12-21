@@ -48,6 +48,7 @@ class Genome:
     adaptation_rate: float = 0.25
     neuromod_gain: float = 0.8
     exploration_drive_bias: float = 0.5
+    adaptation_current_gain: float = 0.0
     body_width: float = 0.25
     appendage_type: str = "none"
     predation_trait: float = 0.0
@@ -142,6 +143,7 @@ class Genome:
             adaptation_rate=self.adaptation_rate,
             neuromod_gain=self.neuromod_gain,
             exploration_drive_bias=self.exploration_drive_bias,
+            adaptation_current_gain=self.adaptation_current_gain,
             body_width=self.body_width,
             appendage_type=self.appendage_type,
             predation_trait=self.predation_trait,
@@ -188,6 +190,7 @@ class Genome:
         child.adaptation_rate = pick_or_blend(self.adaptation_rate, partner.adaptation_rate)
         child.neuromod_gain = pick_or_blend(self.neuromod_gain, partner.neuromod_gain)
         child.exploration_drive_bias = pick_or_blend(self.exploration_drive_bias, partner.exploration_drive_bias)
+        child.adaptation_current_gain = pick_or_blend(self.adaptation_current_gain, partner.adaptation_current_gain)
 
         child.body_width = pick_or_blend(self.body_width, partner.body_width)
         child.predation_trait = pick_or_blend(self.predation_trait, partner.predation_trait)
@@ -324,6 +327,18 @@ class Genome:
             child.adaptation_rate = maybe_pert(child.adaptation_rate, 0.02, 0.80, 0.05)
             child.neuromod_gain = maybe_pert(child.neuromod_gain, 0.0, 2.5, 0.15)
             child.exploration_drive_bias = maybe_pert(child.exploration_drive_bias, 0.0, 1.5, 0.10)
+            adapt_rng = random.Random(
+                hash((
+                    round(child.neuromod_gain, 6),
+                    round(child.exploration_drive_bias, 6),
+                    round(child.adaptation_current_gain, 6),
+                    round(child.biases[0], 6) if child.biases else 0.0,
+                ))
+            )
+            if adapt_rng.random() < mutation_rate:
+                child.adaptation_current_gain = min(
+                    1.5, max(0.0, child.adaptation_current_gain + adapt_rng.gauss(0.0, 0.15))
+                )
 
         child.taus = [maybe_pert(t, 0.2, 5.0, 0.2) for t in child.taus]
         child.biases = [maybe_pert(b, -3.5, 3.5) for b in child.biases]
@@ -451,6 +466,7 @@ class Genome:
             "adaptation_rate": self.adaptation_rate,
             "neuromod_gain": self.neuromod_gain,
             "exploration_drive_bias": self.exploration_drive_bias,
+            "adaptation_current_gain": self.adaptation_current_gain,
             "body_width": self.body_width,
             "appendage_type": self.appendage_type,
             "predation_trait": self.predation_trait,
@@ -493,6 +509,7 @@ class Genome:
             adaptation_rate=float(data.get("adaptation_rate", 0.25)),  # type: ignore[arg-type]
             neuromod_gain=float(data.get("neuromod_gain", 0.8)),  # type: ignore[arg-type]
             exploration_drive_bias=float(data.get("exploration_drive_bias", 0.5)),  # type: ignore[arg-type]
+            adaptation_current_gain=float(data.get("adaptation_current_gain", 0.0)),  # type: ignore[arg-type]
             body_width=float(data.get("body_width", 0.25)),  # type: ignore[arg-type]
             appendage_type=str(data.get("appendage_type", "none")),
             predation_trait=float(data.get("predation_trait", 0.0)),  # type: ignore[arg-type]
@@ -562,6 +579,7 @@ class Genome:
             self.adaptation_rate,
             self.neuromod_gain,
             self.exploration_drive_bias,
+            self.adaptation_current_gain,
             self.body_width,
             float(APPENDAGE_TYPES.index(self.appendage_type) if self.appendage_type in APPENDAGE_TYPES else 0),
             self.predation_trait,
