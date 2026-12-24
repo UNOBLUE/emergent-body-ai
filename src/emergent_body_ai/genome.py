@@ -549,7 +549,7 @@ class Genome:
             "limb": 0.10,
         }
         size_cost = 0.08 * max(0, self.num_segments - 4) + 0.35 * max(0.0, self.body_width - 0.25)
-        brain_cost = 0.012 * max(0, self.num_neurons - 10)
+        brain_cost = 0.005 * max(0, self.num_neurons - 10)
         dev = 1.0 if self.appendage_type == "none" else min(1.0, max(0.2, self.appendage_development))
         app_cost = appendage_costs.get(self.appendage_type, 0.0) * dev
         trait_cost = (

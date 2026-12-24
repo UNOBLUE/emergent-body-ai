@@ -633,5 +633,34 @@ def test_format_daily_report_adjust_action() -> None:
     assert "このメールに `栄養減` と返信してください" in md
 
 
+def test_dynamic_brain_energy_cost_favors_sparse_quiet_brains() -> None:
+    import random
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(606)
+    g_small = Genome.random(rng, num_inputs=7, num_neurons=10)
+    assert CTRNN(genome=g_small).dynamic_energy_cost() == 0.0
+
+    g_sparse = Genome.random(rng, num_inputs=7, num_neurons=32)
+    g_sparse.weights = [[0.0] * 32 for _ in range(32)]
+    g_sparse.biases = [-3.0] * 32
+
+    g_dense = g_sparse.copy()
+    g_dense.weights = [[2.0] * 32 for _ in range(32)]
+    g_dense.biases = [3.0] * 32
+
+    b_sparse = CTRNN(genome=g_sparse)
+    b_dense = CTRNN(genome=g_dense)
+    b_sparse.step([0.0] * 7, dt=0.1)
+    b_dense.step([0.0] * 7, dt=0.1)
+
+    cost_sparse = b_sparse.dynamic_energy_cost()
+    cost_dense = b_dense.dynamic_energy_cost()
+    assert cost_sparse > 0.0
+    assert cost_dense > 2.5 * cost_sparse
+
+
+
 
 

@@ -493,7 +493,11 @@ def run_daily_cycle(
                     min_reproduction_age=phys_cfg.min_reproduction_age,
                 )
                 collision_energy_cost = 0.006 * obs_impact + 0.003 * wall_impact
-                org.state.step_metabolism(movement_cost=movement_cost + collision_energy_cost, config=step_cfg)
+                brain_energy_cost = org.brain.dynamic_energy_cost()
+                org.state.step_metabolism(
+                    movement_cost=movement_cost + collision_energy_cost + brain_energy_cost,
+                    config=step_cfg,
+                )
                 ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
                 maturity_val = org.state.maturity(step_cfg)
                 eff_desiccation = min(
