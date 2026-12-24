@@ -551,6 +551,28 @@ def test_bilateral_tactile_signs_left_and_right() -> None:
     assert vec_right[12] < 0.0
 
 
+def test_evaluate_cognitive_niches() -> None:
+    import random
+    from emergent_body_ai.diversity import evaluate_cognitive_niches
+    from emergent_body_ai.genome import Genome
+
+    rng = random.Random(505)
+    assert evaluate_cognitive_niches([]) == (0.0, 0.0)
+
+    g1 = Genome.random(rng, num_inputs=7, num_neurons=6)
+    g1.adaptation_current_gain = 0.0
+    g1.learning_rate = 0.01
+
+    g2 = g1.copy()
+    g2.adaptation_current_gain = 2.4
+    g2.learning_rate = 0.28
+
+    # Two distinct niches in a 5x5 grid => coverage = 2/25 = 0.08
+    cov, qd = evaluate_cognitive_niches([(g1, 0.8), (g2, 1.2)])
+    assert abs(cov - 0.08) < 1e-6
+    assert abs(qd - 2.0) < 1e-6
+
+
 def test_format_daily_report_adjust_action() -> None:
     from run_daily_evolution import _format_daily_report
 

@@ -145,7 +145,7 @@ def resolve_predation(
 
     # Attacking larger prey requires more energy regardless of outcome
     size_ratio = prey_size / max(0.2, predator_size)
-    attack_cost = min(predator_state.energy * 0.20, 0.015 + 0.015 * size_ratio)
+    attack_cost = min(predator_state.energy * 0.28, 0.030 + 0.030 * size_ratio)
     predator_state.energy = max(0.0, predator_state.energy - attack_cost)
 
     attack_power = predator_size * (1.0 + predator_trait) * _energy_combat_factor(predator_state.energy)
@@ -173,3 +173,24 @@ def resolve_predation(
         absorbed = stolen * meat_efficiency
 
     return predator_state.consume_nutrient(absorbed, phys_cfg)
+
+
+def evaluate_cognitive_niches(
+    population: list[tuple[Genome, float]],
+    bins_x: int = 5,
+    bins_y: int = 5,
+) -> tuple[float, float]:
+    """Evaluate live MAP-Elites coverage and QD score on cognitive/neural axes.
+
+    X axis: adaptation_current_gain / 2.5 (BVP refractoriness / adaptation)
+    Y axis: learning_rate / 0.30 (lifetime synaptic plasticity rate)
+    """
+    if not population:
+        return 0.0, 0.0
+    grid = MAPElitesArchive(bins_x=bins_x, bins_y=bins_y)
+    for genome, fitness in population:
+        desc_x = min(1.0, max(0.0, genome.adaptation_current_gain / 2.5))
+        desc_y = min(1.0, max(0.0, genome.learning_rate / 0.30))
+        grid.update(genome=genome, fitness=fitness, desc_x=desc_x, desc_y=desc_y)
+    return round(grid.coverage(), 4), round(grid.qd_score(), 4)
+
