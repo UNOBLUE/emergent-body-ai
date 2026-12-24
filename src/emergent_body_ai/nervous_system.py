@@ -31,6 +31,8 @@ class CTRNN:
     plastic_input_weights: list[list[float]] = field(default_factory=list)
     plastic_output_weights: list[list[float]] = field(default_factory=list)
     _last_inputs: list[float] = field(default_factory=list, repr=False)
+    _last_mean_firing: float = field(default=0.5, repr=False)
+    _synapse_density: float = field(default=1.0, repr=False)
 
     def __post_init__(self) -> None:
         n = self.genome.num_neurons
@@ -48,6 +50,31 @@ class CTRNN:
             self.plastic_output_weights = [list(row) for row in self.genome.output_weights]
         if len(self._last_inputs) != self.genome.num_inputs:
             self._last_inputs = [0.0] * self.genome.num_inputs
+        self._synapse_density = self._compute_synapse_density()
+
+    def _compute_synapse_density(self) -> float:
+        n = self.genome.num_neurons
+        if n <= 0:
+            return 0.0
+        total = 0.0
+        count = 0
+        for row in self.plastic_weights:
+            for w in row:
+                total += abs(w)
+                count += 1
+        return min(2.0, (total / max(1, count)) / 1.5)
+
+    def dynamic_energy_cost(self) -> float:
+        """Compute per-tick neural signaling cost from neuron count, firing rate, and synaptic density."""
+        extra_neurons = max(0, self.genome.num_neurons - 10)
+        if extra_neurons <= 0:
+            return 0.0
+        return (
+            0.000018
+            * extra_neurons
+            * (0.4 + 0.6 * self._last_mean_firing)
+            * (0.4 + 0.6 * self._synapse_density)
+        )
 
     def step(
         self,
@@ -98,10 +125,12 @@ class CTRNN:
 
         self.states = next_states
         self.recovery_states = next_recovery
-        return [
+        out_acts = [
             _sigmoid(self.states[i] + self.genome.biases[i])
             for i in range(n)
         ]
+        self._last_mean_firing = sum(out_acts) / max(1, n)
+        return out_acts
 
     def apply_plasticity(self, modulator: float = 0.0, dt: float = 0.1) -> float:
         """Update lifetime synaptic weights using modulated Hebbian-Oja plasticity.
@@ -157,6 +186,7 @@ class CTRNN:
                 dw_out = dt * io_eta * mod_factor * (hebb * post_m * pre_j - oja * (post_m * post_m) * learned_out)
                 out_row[j] = min(4.0, max(-4.0, out_row[j] + dw_out))
 
+        self._synapse_density = self._compute_synapse_density()
         return self.plasticity_magnitude()
 
     def plasticity_magnitude(self) -> float:
@@ -189,6 +219,8 @@ class CTRNN:
         self.plastic_input_weights = [list(row) for row in self.genome.input_weights]
         self.plastic_output_weights = [list(row) for row in self.genome.output_weights]
         self._last_inputs = [0.0] * self.genome.num_inputs
+        self._last_mean_firing = 0.5
+        self._synapse_density = self._compute_synapse_density()
 
     def motor_outputs(self, num_segments: int) -> tuple[list[float], list[float]]:
         """Decode neural activations into antagonistic (left, right) muscle signals."""
