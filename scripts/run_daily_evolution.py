@@ -997,6 +997,12 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
             f"> **判断理由**: {reason}\n"
             f"> **実行方法**: 解除する場合は、このメールに `イベント解除` と返信してください。\n\n"
         )
+    elif action == "adjust":
+        approval_block = (
+            f"\n> **【推奨アクション：環境パラメータ調整】 `{command}`**\n"
+            f"> **判断理由**: {reason}\n"
+            f"> **実行方法**: 適用する場合は、このメールに `{command}` と返信してください（自動実行は行いません）。\n\n"
+        )
     else:
         approval_block = (
             f"\n> **【推奨アクション：そのまま放置（現行維持）】**\n"

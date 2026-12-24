@@ -573,5 +573,65 @@ def test_evaluate_cognitive_niches() -> None:
     assert abs(qd - 2.0) < 1e-6
 
 
+def test_format_daily_report_adjust_action() -> None:
+    from run_daily_evolution import _format_daily_report
+
+    result = {
+        "summary": {
+            "day": 158,
+            "mean_neurons": 23.97,
+            "mean_segments": 4.33,
+            "map_elites_coverage": 0.84,
+            "genetic_diversity": 0.754,
+            "unseen_survival_rate": 1.0,
+            "unseen_mean_drive": 0.0597,
+            "mean_plasticity": 0.1257,
+            "reversal_learning_advantage": 0.00099,
+            "goal_conflict_score": 0.7994,
+            "motion_straightness": 0.8439,
+            "foraging_alignment": -0.0006,
+            "steering_gain": 0.163,
+            "steering_toward": 0.1092,
+            "total_epochs": 1264,
+            "total_steps": 113760,
+            "population": 207,
+            "total_births": 574151,
+            "max_generation": 4137,
+            "regime": "thriving",
+            "stagnation_streak": 0,
+            "strategy": "adaptive",
+            "active_event": "climate_oscillation",
+            "appendage_distribution": {"bristle": 122},
+            "applied_directive": "なし",
+            "event_advice": {
+                "action": "adjust",
+                "event": None,
+                "command": "栄養減",
+                "reason": "採餌淘汰圧を強める「栄養減」を推奨します。",
+            },
+        },
+        "prev_summary": None,
+        "env_params": {
+            "base_temp": 0.5,
+            "temp_gradient_x": 0.0152,
+            "max_nutrients": 94,
+            "obstacle_count": 7,
+            "max_population": 207,
+            "arena_width": 107.8,
+            "arena_height": 67.4,
+            "viscosity": 0.45,
+            "ground_friction": 0.5,
+            "gravity": 0.45,
+            "desiccation_hazard": 0.0025,
+            "event_stage": 3,
+        },
+        "recommended_event": None,
+    }
+    md = _format_daily_report(result, "2026-12-24")
+    assert "【推奨アクション：環境パラメータ調整】 `栄養減`" in md
+    assert "そのまま放置（現行維持）" not in md
+    assert "このメールに `栄養減` と返信してください" in md
+
+
 
 
