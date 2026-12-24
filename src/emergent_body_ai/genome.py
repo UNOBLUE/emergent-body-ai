@@ -337,7 +337,7 @@ class Genome:
             )
             if adapt_rng.random() < mutation_rate:
                 child.adaptation_current_gain = min(
-                    1.5, max(0.0, child.adaptation_current_gain + adapt_rng.gauss(0.0, 0.15))
+                    2.5, max(0.0, child.adaptation_current_gain + adapt_rng.gauss(0.0, 0.15))
                 )
 
         child.taus = [maybe_pert(t, 0.2, 5.0, 0.2) for t in child.taus]

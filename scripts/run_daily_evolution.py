@@ -31,7 +31,13 @@ from emergent_body_ai.controller import (
     advise_macro_event,
     compute_control_reward,
 )
-from emergent_body_ai.diversity import MAPElitesArchive, plant_forage_efficiency, resolve_predation, trophic_guild
+from emergent_body_ai.diversity import (
+    MAPElitesArchive,
+    evaluate_cognitive_niches,
+    plant_forage_efficiency,
+    resolve_predation,
+    trophic_guild,
+)
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig
 from emergent_body_ai.genome import Genome, genetic_diversity
 from emergent_body_ai.mail_directive import (
@@ -555,7 +561,7 @@ def run_daily_cycle(
                         mutate_morphology=True,
                         mutate_neural_structure=True,
                         max_segments=7,
-                        max_neurons=24,
+                        max_neurons=32,
                     )
                     ox, oy = env.clamp_position(
                         org.body.x + rng.uniform(-0.6, 0.6),
@@ -878,6 +884,12 @@ def run_daily_cycle(
         "dominant_lineage": dominant_lineage_desc,
         "evolution_news": news_items,
         "map_elites_coverage": round(archive.coverage(), 4),
+        "live_cognitive_coverage": evaluate_cognitive_niches(
+            [(o.genome, o.state.fitness_score(phys_cfg)) for o in organisms]
+        )[0],
+        "cognitive_qd_score": evaluate_cognitive_niches(
+            [(o.genome, o.state.fitness_score(phys_cfg)) for o in organisms]
+        )[1],
         "genetic_diversity": round(genetic_diversity([o.genome for o in organisms]), 6),
         "unseen_survival_rate": unseen["unseen_survival_rate"],
         "unseen_mean_drive": unseen["unseen_mean_drive"],
@@ -1000,6 +1012,8 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **平均ニューロン数** | {_delta_str(s, prev, 'mean_neurons', 2)} |\n"
         f"| **平均体節数** | {_delta_str(s, prev, 'mean_segments', 2)} |\n"
         f"| **MAP-Elites カバレッジ** | {_delta_str(s, prev, 'map_elites_coverage', 4)} |\n"
+        f"| **認知ニッチ生体占有率 (BVP×学習率)** | {_delta_str(s, prev, 'live_cognitive_coverage', 4)} |\n"
+        f"| **認知ニッチ品質合計 (QD Score)** | {_delta_str(s, prev, 'cognitive_qd_score', 3)} |\n"
         f"| **遺伝的多様性** | {_delta_str(s, prev, 'genetic_diversity', 4)} |\n"
         f"| **未知環境 生存率** | {_delta_str(s, prev, 'unseen_survival_rate', 3)} |\n"
         f"| **未知環境 ホメオスタシス偏差** | {_delta_str(s, prev, 'unseen_mean_drive', 4)} |\n"
