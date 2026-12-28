@@ -661,6 +661,42 @@ def test_dynamic_brain_energy_cost_favors_sparse_quiet_brains() -> None:
     assert cost_dense > 2.5 * cost_sparse
 
 
+def test_evaluate_steering_breakdown_separates_modalities() -> None:
+    import random
+    from emergent_body_ai.body import SegmentedBody
+    from emergent_body_ai.genome import Genome
+    from emergent_body_ai.nervous_system import CTRNN
+    from emergent_body_ai.physiology import HomeostaticState
+    from emergent_body_ai.sensors import SensoryAdapter
+    from run_daily_evolution import DailyOrganism, _evaluate_steering_breakdown
+
+    rng = random.Random(707)
+    g = Genome.random(rng, num_inputs=13, num_neurons=4)
+    g.weights = [[0.0] * 4 for _ in range(4)]
+    g.biases = [0.0] * 4
+    g.input_weights = [[0.0] * 13 for _ in range(4)]
+    g.output_weights = [[0.0] * 4 for _ in range(len(g.output_weights))]
+    # Positive coupling for chem (ch1 -> neuron 0 -> left motor), negative for vision (ch10 -> neuron 1 -> right motor)
+    g.input_weights[0][1] = 2.0
+    g.input_weights[1][10] = 2.0
+    g.output_weights[0][0] = 2.0
+    g.output_weights[1][1] = 2.0
+    org = DailyOrganism(
+        agent_id=1,
+        root_id=1,
+        body=SegmentedBody(x=0.0, y=0.0),
+        genome=g,
+        state=HomeostaticState(),
+        brain=CTRNN(genome=g),
+        adapter=SensoryAdapter(num_channels=13),
+    )
+    res = _evaluate_steering_breakdown([org])
+    assert res["steering_toward_chem"] > 0.0
+    assert res["steering_toward_vision"] < 0.0
+    assert res["steering_gain"] >= 0.0
+
+
+
 
 
 

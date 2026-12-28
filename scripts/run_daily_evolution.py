@@ -123,12 +123,8 @@ def _build_organism(
     )
 
 
-def _evaluate_steering_metrics(organisms: list[DailyOrganism], sample_limit: int = 30) -> tuple[float, float]:
-    """Measure (mean |steer(L)-steer(R)|, mean signed steer(L)-steer(R) toward food)."""
-    if not organisms:
-        return 0.0, 0.0
-    stride = max(1, len(organisms) // sample_limit)
-    sample = organisms[::stride][:sample_limit]
+def _probe_signed_steering(sample: list[DailyOrganism], mode: str, steps: int = 15) -> tuple[float, float]:
+    """Probe (mean |L-R|, mean signed L-R) for 'both', 'chem', or 'vision' lateral food cues."""
     abs_gains: list[float] = []
     signed_gains: list[float] = []
     for org in sample:
@@ -137,13 +133,13 @@ def _evaluate_steering_metrics(organisms: list[DailyOrganism], sample_limit: int
         for lat_sign in (1.0, -1.0):
             brain = CTRNN(genome=g)
             vec = [0.0] * g.num_inputs
-            if g.num_inputs >= 2:
+            if mode in ("both", "chem") and g.num_inputs >= 2:
                 vec[0] = 0.5
                 vec[1] = 0.5 * lat_sign
-            if g.num_inputs >= 11:
+            if mode in ("both", "vision") and g.num_inputs >= 11:
                 vec[9] = 0.5
                 vec[10] = 0.8 * lat_sign
-            for _ in range(15):
+            for _ in range(steps):
                 brain.step(vec, dt=0.1)
             lm, rm = brain.motor_outputs(g.num_segments)
             responses.append(sum(l - r for l, r in zip(lm, rm)) / max(1, len(lm)))
@@ -151,6 +147,37 @@ def _evaluate_steering_metrics(organisms: list[DailyOrganism], sample_limit: int
         abs_gains.append(abs(diff))
         signed_gains.append(diff)
     return round(sum(abs_gains) / len(abs_gains), 4), round(sum(signed_gains) / len(signed_gains), 4)
+
+
+def _evaluate_steering_metrics(organisms: list[DailyOrganism], sample_limit: int = 30) -> tuple[float, float]:
+    """Measure (mean |steer(L)-steer(R)|, mean signed steer(L)-steer(R) toward food)."""
+    if not organisms:
+        return 0.0, 0.0
+    stride = max(1, len(organisms) // sample_limit)
+    sample = organisms[::stride][:sample_limit]
+    return _probe_signed_steering(sample, mode="both", steps=15)
+
+
+def _evaluate_steering_breakdown(organisms: list[DailyOrganism], sample_limit: int = 30) -> dict[str, float]:
+    """Measure combined and modality-separated (chem vs vision) steering metrics."""
+    if not organisms:
+        return {
+            "steering_gain": 0.0,
+            "steering_toward": 0.0,
+            "steering_toward_chem": 0.0,
+            "steering_toward_vision": 0.0,
+        }
+    stride = max(1, len(organisms) // sample_limit)
+    sample = organisms[::stride][:sample_limit]
+    abs_both, signed_both = _probe_signed_steering(sample, mode="both", steps=15)
+    _, signed_chem = _probe_signed_steering(sample, mode="chem", steps=15)
+    _, signed_vision = _probe_signed_steering(sample, mode="vision", steps=15)
+    return {
+        "steering_gain": abs_both,
+        "steering_toward": signed_both,
+        "steering_toward_chem": signed_chem,
+        "steering_toward_vision": signed_vision,
+    }
 
 
 def _evaluate_steering_gain(organisms: list[DailyOrganism], sample_limit: int = 30) -> float:
@@ -768,7 +795,11 @@ def run_daily_cycle(
     ]
     motion_straightness = round(sum(straightness_vals) / len(straightness_vals), 4) if straightness_vals else 0.0
     foraging_alignment = round(align_sum / align_count, 4) if align_count > 0 else 0.0
-    steering_gain, steering_toward = _evaluate_steering_metrics(organisms)
+    steering = _evaluate_steering_breakdown(organisms)
+    steering_gain = steering["steering_gain"]
+    steering_toward = steering["steering_toward"]
+    steering_toward_chem = steering["steering_toward_chem"]
+    steering_toward_vision = steering["steering_toward_vision"]
     cp.day_count += 1
     cp.organisms = [
         SavedOrganism(
@@ -902,6 +933,8 @@ def run_daily_cycle(
         "foraging_alignment": foraging_alignment,
         "steering_gain": steering_gain,
         "steering_toward": steering_toward,
+        "steering_toward_chem": steering_toward_chem,
+        "steering_toward_vision": steering_toward_vision,
         **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
@@ -1033,7 +1066,9 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **移動 直進度 (Straightness)** | {_delta_str(s, prev, 'motion_straightness', 3)} |\n"
         f"| **目標追跡度 (Foraging Alignment)** | {_delta_str(s, prev, 'foraging_alignment', 3)} |\n"
         f"| **操舵応答度 (Steering Gain)** | {_delta_str(s, prev, 'steering_gain', 4)} |\n"
-        f"| **餌方向操舵 (Steering Toward)** | {_delta_str(s, prev, 'steering_toward', 4)} |\n\n"
+        f"| **餌方向操舵 (Steering Toward)** | {_delta_str(s, prev, 'steering_toward', 4)} |\n"
+        f"| **化学勾配操舵 (Steering Chem)** | {_delta_str(s, prev, 'steering_toward_chem', 4)} |\n"
+        f"| **遠距離視覚操舵 (Steering Vision)** | {_delta_str(s, prev, 'steering_toward_vision', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"
