@@ -240,8 +240,146 @@ def evaluate_goal_conflict(
     }
 
 
+def compute_brain_sparsity(genomes: Sequence[Genome], threshold: float = 0.25) -> float:
+    """Return fraction of recurrent weights with |w_ij| < threshold across genomes."""
+    if not genomes:
+        return 0.0
+    ratios: list[float] = []
+    for g in genomes:
+        total = 0
+        near_zero = 0
+        for row in g.weights:
+            for w in row:
+                total += 1
+                if abs(w) < threshold:
+                    near_zero += 1
+        if total > 0:
+            ratios.append(near_zero / total)
+    return round(sum(ratios) / len(ratios), 4) if ratios else 0.0
+
+
+def evaluate_vs_random_brain(
+    genomes: Sequence[Genome],
+    seed: int = 42,
+    sample_limit: int = 16,
+    steps: int = 120,
+) -> dict[str, float]:
+    """Compare evolved brains against matched-morphology random brains in a patchy arena."""
+    if not genomes:
+        return {"null_delta_forage": 0.0, "null_delta_survival": 0.0}
+    stride = max(1, len(genomes) // sample_limit)
+    sample = list(genomes[::stride][:sample_limit])
+
+    def _run_group(is_random: bool) -> tuple[float, float]:
+        env_rng = random.Random(seed + 505)
+        cfg = EnvironmentConfig(
+            width=80.0,
+            height=50.0,
+            max_nutrients=55,
+            nutrient_energy=0.45,
+            obstacle_count=8,
+            spatial_biomes=True,
+            patchy_nutrients=True,
+            patch_radius=5.5,
+            nutrient_regen_rate=0.05,
+            viscosity=0.45,
+            ground_friction=0.5,
+            gravity=0.45,
+            desiccation_hazard=0.0025,
+        )
+        phys_cfg = PhysiologyConfig(max_age=450, basal_metabolism=0.0020)
+        env = Environment2D(config=cfg)
+        env.spawn_nutrients(env_rng, max_spawn=cfg.max_nutrients)
+        env.spawn_obstacles(env_rng)
+
+        total_gained = 0.0
+        alive = 0
+        for idx, orig_g in enumerate(sample):
+            arng = random.Random((seed + 909) * 100 + idx)
+            if is_random:
+                g = Genome.random(
+                    arng,
+                    num_segments=orig_g.num_segments,
+                    num_neurons=orig_g.num_neurons,
+                    num_inputs=orig_g.num_inputs,
+                )
+                g.appendage_type = orig_g.appendage_type
+            else:
+                g = orig_g.copy()
+
+            body = SegmentedBody(
+                x=arng.uniform(5.0, cfg.width - 5.0),
+                y=arng.uniform(5.0, cfg.height - 5.0),
+                heading=arng.uniform(0.0, 2.0 * math.pi),
+                num_segments=g.num_segments,
+                segment_length=g.segment_length,
+                body_width=g.body_width,
+                appendage_type=g.appendage_type,
+            )
+            state = HomeostaticState(energy=0.60, temperature=0.50, integrity=1.0)
+            brain = CTRNN(genome=g)
+            adapter = SensoryAdapter(num_channels=g.num_inputs)
+            rf = 0.0
+            for _ in range(steps):
+                if not state.is_alive(phys_cfg):
+                    break
+                prev_drive = state.homeostatic_drive(phys_cfg)
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+                vec, cm = adapter.adapt(raw, g.adaptation_rate)
+                deficit = max(0.0, phys_cfg.optimal_energy - state.energy)
+                nm = min(1.0, max(-1.0, deficit * 2.0 + g.exploration_drive_bias - rf * 2.5))
+                brain.step(vec, dt=0.1, neuromod_state=nm)
+                lm, rm = brain.motor_outputs(body.num_segments)
+                app_drive = brain.appendage_outputs()
+                visc, fric, grav, local_des = env.local_physics_at(body.x, body.y)
+                _, _, mc = body.step_physics(
+                    lm,
+                    rm,
+                    muscle_strength=g.muscle_strength,
+                    viscosity=visc,
+                    ground_friction=fric,
+                    gravity=grav,
+                    dt=0.1,
+                    appendage_drive=app_drive,
+                )
+                body.x, body.y, body.heading, wi = env.resolve_wall_collision(
+                    body.x, body.y, body.heading, margin=body.effective_body_width
+                )
+                body.x, body.y, body.heading, oi = env.resolve_obstacle_collision_with_heading(
+                    body.x, body.y, body.heading, body_radius=body.effective_body_width
+                )
+                state.step_metabolism(
+                    movement_cost=mc + 0.006 * oi + 0.003 * wi + brain.dynamic_energy_cost(),
+                    config=phys_cfg,
+                )
+                amb = env.temperature_at(body.x, body.y)
+                hz = local_des * (1.0 - 0.85 * g.desiccation_resistance) + 0.045 * oi + 0.025 * wi
+                state.apply_environmental_effects(ambient_temp=amb, hazard=hz, config=phys_cfg)
+                gained = env.forage(body.x, body.y, reach=1.3)
+                if gained > 0.0:
+                    total_gained += gained
+                    state.consume_nutrient(gained, config=phys_cfg)
+                rf = 0.85 * rf + gained
+                drive = state.homeostatic_drive(phys_cfg)
+                brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
+                env.spawn_nutrients(env_rng, max_spawn=cfg.max_nutrients)
+            if state.is_alive(phys_cfg):
+                alive += 1
+        n = max(1, len(sample))
+        return total_gained / n, alive / n
+
+    evo_forage, evo_surv = _run_group(is_random=False)
+    rnd_forage, rnd_surv = _run_group(is_random=True)
+    return {
+        "null_delta_forage": round(evo_forage - rnd_forage, 4),
+        "null_delta_survival": round(evo_surv - rnd_surv, 4),
+    }
+
+
 def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[str, float]:
     """Run all cognitive benchmarks and merge metrics."""
     rev = evaluate_reversal_learning(genomes, seed=seed)
     conf = evaluate_goal_conflict(genomes, seed=seed)
-    return {**rev, **conf}
+    null_cmp = evaluate_vs_random_brain(genomes, seed=seed)
+    sparsity = {"brain_sparsity": compute_brain_sparsity(genomes)}
+    return {**rev, **conf, **null_cmp, **sparsity}

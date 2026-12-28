@@ -696,6 +696,28 @@ def test_evaluate_steering_breakdown_separates_modalities() -> None:
     assert res["steering_gain"] >= 0.0
 
 
+def test_null_model_benchmark_and_brain_sparsity() -> None:
+    import random
+    from emergent_body_ai.cognitive_eval import compute_brain_sparsity, evaluate_vs_random_brain
+    from emergent_body_ai.genome import Genome
+
+    rng = random.Random(808)
+    assert compute_brain_sparsity([]) == 0.0
+    assert evaluate_vs_random_brain([]) == {"null_delta_forage": 0.0, "null_delta_survival": 0.0}
+
+    g = Genome.random(rng, num_inputs=13, num_neurons=6)
+    g.weights = [[0.0] * 6 for _ in range(6)]
+    g.weights[0][0] = 2.0
+    # 35/36 near-zero
+    sp = compute_brain_sparsity([g], threshold=0.25)
+    assert abs(sp - round(35 / 36, 4)) < 1e-6
+
+    res = evaluate_vs_random_brain([g], seed=42, sample_limit=4, steps=20)
+    assert "null_delta_forage" in res
+    assert "null_delta_survival" in res
+
+
+
 
 
 
