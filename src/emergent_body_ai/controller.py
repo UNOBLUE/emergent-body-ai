@@ -433,9 +433,12 @@ class EnvironmentController:
         # Thriving: adjust carrying capacity dynamically from resources and niche colonization
         mature_marine = state.epoch >= 25 and state.map_elites_coverage >= 0.45 and state.morphological_diversity >= 0.40
         next_obs = current.obstacle_count
-        if state.spatial_coverage >= 0.75 and current.obstacle_count < 8:
+        if (
+            (state.spatial_coverage >= 0.75 or (state.population >= 60 and state.mean_drive <= 0.16))
+            and current.obstacle_count < 8
+        ):
             next_obs = min(8, current.obstacle_count + 2)
-        elif state.mean_drive > 0.18 and current.obstacle_count > 0:
+        elif state.mean_drive > 0.22 and current.obstacle_count > 0:
             next_obs = max(0, current.obstacle_count - 1)
 
         target_cap = compute_dynamic_carrying_capacity(current, state)
@@ -450,14 +453,26 @@ class EnvironmentController:
             next_cap = current.max_population
 
         next_nutrients = current.max_nutrients
-        nut_floor = max(85, int(next_cap * 0.45))
-        nut_ceiling = max(nut_floor + 4, int(next_cap * 0.48)) if next_cap >= 150 else int(next_cap * 0.75)
+        nut_floor = max(40, int(next_cap * 0.28))
+        is_expansion = current.active_event in ("oxygen_surge", "cambrian_explosion")
+        nut_ceiling = (
+            max(nut_floor + 6, int(next_cap * 0.75))
+            if (is_expansion or next_cap < 120)
+            else max(nut_floor + 6, int(next_cap * 0.45))
+        )
         if (
             current.max_nutrients < nut_floor
             and fill_ratio >= 0.85
             and current.active_event not in ("snowball_earth", "meteor_impact")
         ):
             next_nutrients = min(nut_floor, current.max_nutrients + 2)
+        elif (
+            fill_ratio >= 0.85
+            and state.mean_drive <= 0.20
+            and not is_expansion
+            and current.max_nutrients > nut_floor
+        ):
+            next_nutrients = max(nut_floor, current.max_nutrients - 2)
         elif (
             next_cap > current.max_population
             and fill_ratio >= 0.88
@@ -467,19 +482,19 @@ class EnvironmentController:
             and current.max_nutrients < nut_ceiling
         ):
             next_nutrients = min(MAX_NUTRIENTS_CAP, current.max_nutrients + 2)
-        elif (
-            next_cap >= current.max_population - 2
-            and fill_ratio >= 0.92
-            and state.mean_drive <= 0.22
-            and current.active_event not in ("oxygen_surge", "cambrian_explosion")
-            and current.max_nutrients > nut_floor
-        ):
-            next_nutrients = max(nut_floor, current.max_nutrients - 2)
+
+        next_grad = current.temp_gradient_x
+        if fill_ratio >= 0.85 and state.mean_drive <= 0.20:
+            if state.epoch % 4 == 0 and abs(next_grad) >= 0.008:
+                next_grad = -next_grad
+            next_grad = round(_clamp(next_grad + rng.uniform(-0.006, 0.006), -0.025, 0.025), 4)
+        else:
+            next_grad = round(_clamp(next_grad + rng.uniform(-0.003, 0.003), -0.022, 0.022), 4)
 
         next_w, next_h = compute_dynamic_arena_size(current, state)
         return EnvironmentParameters(
             base_temp=current.base_temp,
-            temp_gradient_x=round(_clamp(current.temp_gradient_x + rng.uniform(-0.003, 0.003), -0.022, 0.022), 4),
+            temp_gradient_x=next_grad,
             max_nutrients=next_nutrients,
             nutrient_energy=current.nutrient_energy,
             viscosity=max(0.45, round(current.viscosity - (0.015 if mature_marine else 0.0), 3)),

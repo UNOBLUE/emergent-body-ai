@@ -602,9 +602,10 @@ def test_summed_chemotaxis_field_and_nutrient_floor_recovery() -> None:
     assert abs(dy) < 0.2
     assert intensity > 0.3
 
-    # 2. Thriving state with depleted nutrients (60) recovers toward healthy floor (>=85)
+    # 2. Thriving state recovers depleted nutrients (< nut_floor) and tightens comfortable nutrients (> nut_floor)
     ctrl = EnvironmentController(strategy="adaptive")
-    p = EnvironmentParameters(max_population=163, max_nutrients=60, active_event="climate_oscillation")
+    p_low = EnvironmentParameters(max_population=163, max_nutrients=38, active_event="climate_oscillation")
+    p_high = EnvironmentParameters(max_population=163, max_nutrients=60, active_event="climate_oscillation")
     s = EvolutionState(
         epoch=632,
         population=163,
@@ -621,8 +622,10 @@ def test_summed_chemotaxis_field_and_nutrient_floor_recovery() -> None:
         trophic_guild_count=1,
         mean_mobility=0.6,
     )
-    next_p = ctrl.propose(p, s, EvolutionStateEstimator.analyze(s, s), random.Random(11))
-    assert next_p.max_nutrients == 62
+    next_low = ctrl.propose(p_low, s, EvolutionStateEstimator.analyze(s, s), random.Random(11))
+    next_high = ctrl.propose(p_high, s, EvolutionStateEstimator.analyze(s, s), random.Random(11))
+    assert next_low.max_nutrients == 40
+    assert next_high.max_nutrients == 58
 
 
 def test_daily_cycle_supports_spatial_biomes_and_growth(tmp_path: Path) -> None:
