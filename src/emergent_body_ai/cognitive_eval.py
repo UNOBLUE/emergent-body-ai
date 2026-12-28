@@ -297,13 +297,18 @@ def evaluate_vs_random_brain(
         for idx, orig_g in enumerate(sample):
             arng = random.Random((seed + 909) * 100 + idx)
             if is_random:
-                g = Genome.random(
+                g = orig_g.copy()
+                rnd_brain = Genome.random(
                     arng,
                     num_segments=orig_g.num_segments,
                     num_neurons=orig_g.num_neurons,
                     num_inputs=orig_g.num_inputs,
                 )
-                g.appendage_type = orig_g.appendage_type
+                g.weights = rnd_brain.weights
+                g.input_weights = rnd_brain.input_weights
+                g.output_weights = rnd_brain.output_weights
+                g.biases = rnd_brain.biases
+                g.taus = rnd_brain.taus
             else:
                 g = orig_g.copy()
 
