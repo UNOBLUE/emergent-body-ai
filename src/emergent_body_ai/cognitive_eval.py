@@ -258,6 +258,21 @@ def compute_brain_sparsity(genomes: Sequence[Genome], threshold: float = 0.25) -
     return round(sum(ratios) / len(ratios), 4) if ratios else 0.0
 
 
+def compute_brain_mean_abs_weight(genomes: Sequence[Genome]) -> float:
+    """Return mean absolute recurrent synaptic weight across a sample of genomes."""
+    means: list[float] = []
+    for g in genomes:
+        total = 0.0
+        count = 0
+        for row in g.weights:
+            for w in row:
+                total += abs(w)
+                count += 1
+        if count > 0:
+            means.append(total / count)
+    return round(sum(means) / len(means), 4) if means else 0.0
+
+
 def evaluate_vs_random_brain(
     genomes: Sequence[Genome],
     seed: int = 42,
@@ -320,6 +335,11 @@ def evaluate_vs_random_brain(
                 segment_length=g.segment_length,
                 body_width=g.body_width,
                 appendage_type=g.appendage_type,
+                appendage_development=g.appendage_development,
+                tail_propulsion_ratio=g.tail_propulsion_ratio,
+                limb_articulation=g.limb_articulation,
+                head_specialization=g.head_specialization,
+                trunk_specialization=g.trunk_specialization,
             )
             state = HomeostaticState(energy=0.60, temperature=0.50, integrity=1.0)
             brain = CTRNN(genome=g)
@@ -385,6 +405,14 @@ def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[
     """Run all cognitive benchmarks and merge metrics."""
     rev = evaluate_reversal_learning(genomes, seed=seed)
     conf = evaluate_goal_conflict(genomes, seed=seed)
-    null_cmp = evaluate_vs_random_brain(genomes, seed=seed)
-    sparsity = {"brain_sparsity": compute_brain_sparsity(genomes)}
-    return {**rev, **conf, **null_cmp, **sparsity}
+    null_seeds = (seed, seed + 59, seed + 160)
+    null_runs = [evaluate_vs_random_brain(genomes, seed=s) for s in null_seeds]
+    null_cmp = {
+        "null_delta_forage": round(sum(r["null_delta_forage"] for r in null_runs) / len(null_runs), 4),
+        "null_delta_survival": round(sum(r["null_delta_survival"] for r in null_runs) / len(null_runs), 4),
+    }
+    brain_stats = {
+        "brain_sparsity": compute_brain_sparsity(genomes),
+        "brain_mean_abs_w": compute_brain_mean_abs_weight(genomes),
+    }
+    return {**rev, **conf, **null_cmp, **brain_stats}

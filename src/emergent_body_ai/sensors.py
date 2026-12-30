@@ -40,9 +40,12 @@ class BodySensors:
         sin_h = math.sin(body.heading)
 
         # Project global chemical gradient into egocentric head frame
-        chem_forward = (reading.chemical_dx * cos_h + reading.chemical_dy * sin_h) * reading.chemical_intensity * genome.chemotaxis_sensitivity
-        chem_lateral = (-reading.chemical_dx * sin_h + reading.chemical_dy * cos_h) * reading.chemical_intensity * genome.chemotaxis_sensitivity
-        chem_intensity = reading.chemical_intensity * genome.chemotaxis_sensitivity
+        # Head specialization (anchored at 1.0 for default 0.2) scales sensory acuity.
+        head_spec = min(1.0, max(0.0, genome.head_specialization))
+        head_chem_scale = 0.90 + 0.50 * head_spec
+        chem_forward = (reading.chemical_dx * cos_h + reading.chemical_dy * sin_h) * reading.chemical_intensity * genome.chemotaxis_sensitivity * head_chem_scale
+        chem_lateral = (-reading.chemical_dx * sin_h + reading.chemical_dy * cos_h) * reading.chemical_intensity * genome.chemotaxis_sensitivity * head_chem_scale
+        chem_intensity = reading.chemical_intensity * genome.chemotaxis_sensitivity * head_chem_scale
 
         # Thermal error and egocentric lateral thermal gradient
         temp_error = (state.temperature - phys_cfg.optimal_temp) * genome.thermo_sensitivity
@@ -123,7 +126,12 @@ class BodySensors:
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
         sin_h = math.sin(body.heading)
-        vr2 = vision_range * vision_range
+        # Head specialization (anchored at 1.0 for default 0.2) expands vision range and FOV.
+        head_spec = min(1.0, max(0.0, genome.head_specialization))
+        eff_vision_range = vision_range * (0.90 + 0.50 * head_spec)
+        nut_fwd_min = -0.25 - 0.15 * (head_spec - 0.2)
+        agent_fwd_min = -0.20 - 0.15 * (head_spec - 0.2)
+        vr2 = eff_vision_range * eff_vision_range
 
         # Apply signed bilateral left/right direction to near-field contact channel (index 5)
         margin = 1.5
@@ -159,9 +167,9 @@ class BodySensors:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
-                if fwd > -0.25:
+                if fwd > nut_fwd_min:
                     best_nut_d2 = d2
-                    prox = max(0.0, 1.0 - dist / vision_range)
+                    prox = max(0.0, 1.0 - dist / eff_vision_range)
                     rem_nut_fwd = fwd * prox * genome.chemotaxis_sensitivity
                     rem_nut_lat = (-ux * sin_h + uy * cos_h) * prox * genome.chemotaxis_sensitivity
 
@@ -178,9 +186,9 @@ class BodySensors:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
-                if fwd > -0.20:
+                if fwd > agent_fwd_min:
                     best_ag_d2 = d2
-                    prox = max(0.0, 1.0 - dist / vision_range)
+                    prox = max(0.0, 1.0 - dist / eff_vision_range)
                     lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
                     valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
                     # Threat (>0) on left (+lat) -> +val (steer right/away)
@@ -199,7 +207,7 @@ class BodySensors:
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
                 if fwd > 0.40:
-                    prox = max(0.0, 1.0 - (dist - obs.radius) / vision_range)
+                    prox = max(0.0, 1.0 - (dist - obs.radius) / eff_vision_range)
                     mag = fwd * prox * genome.contact_sensitivity
                     if mag > best_obs_mag:
                         best_obs_mag = mag
