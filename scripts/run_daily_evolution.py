@@ -701,20 +701,23 @@ def run_daily_cycle(
                     o.genome.num_segments,
                 ),
             )
-            if 0 < len(organisms) < 5:
-                elite = archive.sample_genome(rng)
-                if elite is not None:
+            if len(organisms) < 12:
+                if organisms:
+                    # Preserve the evolved lineage during bottlenecks by mutating the fittest living survivor
+                    # rather than overwriting it with an older small-brain elite from the archive.
+                    best_survivor = max(organisms, key=lambda o: o.state.fitness_score(phys_cfg))
+                    child_genome = best_survivor.genome.mutate(
+                        rng,
+                        mutate_plasticity=True,
+                        mutate_morphology=True,
+                        mutate_neural_structure=True,
+                        max_segments=7,
+                    )
                     organisms.append(
                         _build_organism(
                             cp.next_agent_id,
-                            cp.next_agent_id,
-                            elite.mutate(
-                                rng,
-                                mutate_plasticity=True,
-                                mutate_morphology=True,
-                                mutate_neural_structure=True,
-                                max_segments=7,
-                            ),
+                            best_survivor.root_id,
+                            child_genome,
                             rng.uniform(2.0, env_cfg.width - 2.0),
                             rng.uniform(2.0, env_cfg.height - 2.0),
                             rng.uniform(0.0, 6.283185307),
@@ -722,6 +725,28 @@ def run_daily_cycle(
                         )
                     )
                     cp.next_agent_id += 1
+                else:
+                    # Only fall back to the MAP-Elites archive on true total extinction.
+                    elite = archive.sample_genome(rng)
+                    if elite is not None:
+                        organisms.append(
+                            _build_organism(
+                                cp.next_agent_id,
+                                cp.next_agent_id,
+                                elite.mutate(
+                                    rng,
+                                    mutate_plasticity=True,
+                                    mutate_morphology=True,
+                                    mutate_neural_structure=True,
+                                    max_segments=7,
+                                ),
+                                rng.uniform(2.0, env_cfg.width - 2.0),
+                                rng.uniform(2.0, env_cfg.height - 2.0),
+                                rng.uniform(0.0, 6.283185307),
+                                HomeostaticState(),
+                            )
+                        )
+                        cp.next_agent_id += 1
 
             mean_energy = sum(o.state.energy for o in organisms) / len(organisms) if organisms else 0.0
             mean_temp = sum(o.state.temperature for o in organisms) / len(organisms) if organisms else 0.0
