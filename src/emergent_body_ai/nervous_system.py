@@ -65,7 +65,11 @@ class CTRNN:
         return min(2.0, (total / max(1, count)) / 1.5)
 
     def dynamic_energy_cost(self) -> float:
-        """Compute per-tick neural signaling cost from neuron count, firing rate, and synaptic density."""
+        """Compute per-tick neural signaling cost from neuron count, firing rate, and synaptic density.
+
+        Uses quadratic synaptic-density scaling anchored at 1.0 for mean |w| = 1.5 so
+        sparse circuits stay inexpensive while bloated weights incur super-linear upkeep.
+        """
         extra_neurons = max(0, self.genome.num_neurons - 10)
         if extra_neurons <= 0:
             return 0.0
@@ -73,7 +77,7 @@ class CTRNN:
             0.000018
             * extra_neurons
             * (0.4 + 0.6 * self._last_mean_firing)
-            * (0.4 + 0.6 * self._synapse_density)
+            * (0.3 + 0.7 * (self._synapse_density ** 2))
         )
 
     def step(
