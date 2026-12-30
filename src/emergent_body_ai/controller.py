@@ -453,7 +453,7 @@ class EnvironmentController:
             next_cap = current.max_population
 
         next_nutrients = current.max_nutrients
-        nut_floor = max(40, int(next_cap * 0.28))
+        nut_floor = max(40, int(next_cap * 0.42))
         is_expansion = current.active_event in ("oxygen_surge", "cambrian_explosion")
         nut_ceiling = (
             max(nut_floor + 6, int(next_cap * 0.75))

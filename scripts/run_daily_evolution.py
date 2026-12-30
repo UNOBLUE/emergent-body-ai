@@ -327,7 +327,7 @@ def run_daily_cycle(
                 auto_dir = parse_directive_text(prev_cmd, source="auto_advice")
                 if not auto_dir.is_empty():
                     # Guard against shrinking max_nutrients too far or intensifying during population crashes
-                    nut_floor = max(70, int(cp.env_params.max_population * 0.35))
+                    nut_floor = max(70, int(cp.env_params.max_population * 0.42))
                     low_pop_floor = max(30, int(cp.env_params.max_population * 0.30))
                     if prev_action == "intensify" and len(cp.organisms) < low_pop_floor:
                         applied_directive_summary = (
