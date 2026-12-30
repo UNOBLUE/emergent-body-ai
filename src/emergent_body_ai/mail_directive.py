@@ -36,6 +36,7 @@ class EvolutionDirective:
     reset_to_ocean: bool = False
     max_pop_delta: int = 0
     intensify_event: bool = False
+    auto_events_enabled: bool | None = None
 
     def is_empty(self) -> bool:
         return (
@@ -49,6 +50,7 @@ class EvolutionDirective:
             and not self.reset_to_ocean
             and self.max_pop_delta == 0
             and not self.intensify_event
+            and self.auto_events_enabled is None
         )
 
 
@@ -102,6 +104,15 @@ def parse_directive_text(
     elif "適応" in body or "自動" in body or "strategy=adaptive" in lower:
         strategy = "adaptive"
 
+    auto_events_enabled: bool | None = None
+    if "自動停止" in body or "イベント停止" in body or "auto_events=off" in lower or "stop auto" in lower:
+        auto_events_enabled = False
+        # Avoid accidentally flipping strategy to adaptive when user says "自動停止"
+        if strategy == "adaptive" and "適応" not in body and "strategy=adaptive" not in lower:
+            strategy = None
+    elif "自動再開" in body or "auto_events=on" in lower:
+        auto_events_enabled = True
+
     nutrients_delta = 0
     if re.search(r"(?:栄養|餌|エサ|えさ).{0,6}(?:増|多)", body) or "more food" in lower:
         nutrients_delta += 4
@@ -151,6 +162,7 @@ def parse_directive_text(
         reset_to_ocean=reset_to_ocean,
         max_pop_delta=max_pop_delta,
         intensify_event=intensify_event,
+        auto_events_enabled=auto_events_enabled,
     )
 
 

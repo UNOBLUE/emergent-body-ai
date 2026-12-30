@@ -94,6 +94,7 @@ class EvolutionCheckpoint:
     next_agent_id: int = 1
     stagnation_streak: int = 0
     strategy: str = "adaptive"
+    auto_events_enabled: bool = True
     env_params: EnvironmentParameters = field(default_factory=EnvironmentParameters)
     organisms: list[SavedOrganism] = field(default_factory=list)
     archive: MAPElitesArchive = field(default_factory=MAPElitesArchive)
@@ -112,6 +113,7 @@ class EvolutionCheckpoint:
             "next_agent_id": self.next_agent_id,
             "stagnation_streak": self.stagnation_streak,
             "strategy": self.strategy,
+            "auto_events_enabled": self.auto_events_enabled,
             "env_params": self.env_params.to_dict(),
             "organisms": [o.to_dict() for o in self.organisms],
             "archive": self.archive.to_dict(),
@@ -146,6 +148,7 @@ class EvolutionCheckpoint:
             next_agent_id=int(data.get("next_agent_id", 1)),  # type: ignore[arg-type]
             stagnation_streak=int(data.get("stagnation_streak", 0)),  # type: ignore[arg-type]
             strategy=str(data.get("strategy", "adaptive")),
+            auto_events_enabled=bool(data.get("auto_events_enabled", True)),
             env_params=env_params,
             organisms=orgs,
             archive=archive,

@@ -118,10 +118,12 @@ class BodySensors:
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 13-dimensional sensory vector adding remote vision/lateral-line cues.
+        """Return 16-dimensional sensory vector adding remote vision and proprioception cues.
 
         Adds 4 remote channels:
         [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_lateral_threat, remote_obstacle_ahead]
+        and 3 proprioceptive channels:
+        [mean_bend_norm, speed_norm, appendage_fatigue]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -214,7 +216,14 @@ class BodySensors:
                         obs_lat = -ux * sin_h + uy * cos_h
                         rem_obs = mag * _signed_lateral_factor(obs_lat)
 
-        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs]
+        # 5-7: Minimal proprioception (joint flexion, effective locomotion speed/traction, appendage fatigue)
+        max_angle = math.pi / 3.0
+        mean_angle = (sum(body.joint_angles) / max(1, len(body.joint_angles))) if body.joint_angles else 0.0
+        mean_bend_norm = max(-1.0, min(1.0, mean_angle / max_angle))
+        speed_norm = max(0.0, min(1.0, body.last_speed / 2.5))
+        app_fatigue = max(0.0, min(1.0, body.app_fatigue))
+
+        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs, mean_bend_norm, speed_norm, app_fatigue]
 
 
 @dataclass

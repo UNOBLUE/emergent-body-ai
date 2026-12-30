@@ -26,6 +26,10 @@ class SegmentedBody:
     growth_scale: float = 1.0
     joint_angles: list[float] = field(default_factory=list)
     total_distance: float = 0.0
+    prev_app_l: float = 0.0
+    prev_app_r: float = 0.0
+    app_fatigue: float = 0.0
+    last_speed: float = 0.0
 
     def __post_init__(self) -> None:
         self.num_segments = min(7, max(3, self.num_segments))
@@ -94,8 +98,21 @@ class SegmentedBody:
         undulation_rate = undulation_sum / max(1, num_joints)
         app_l = min(1.0, max(0.0, appendage_drive[0]))
         app_r = min(1.0, max(0.0, appendage_drive[1]))
-        app_thrust = 0.5 * (app_l + app_r)
-        app_turn = app_l - app_r
+        # Stroke/recovery mechanics: holding appendages statically builds fatigue and
+        # loses thrust, whereas cyclic or alternating strokes yield strong propulsion.
+        hold = 0.5 * (app_l + app_r)
+        stroke_l = abs(app_l - self.prev_app_l)
+        stroke_r = abs(app_r - self.prev_app_r)
+        alt_bonus = abs((app_l - app_r) - (self.prev_app_l - self.prev_app_r))
+        fatigue_delta = 0.12 * max(0.0, hold - 0.15) - 0.18 * (1.0 - hold)
+        self.app_fatigue = min(1.0, max(0.0, self.app_fatigue + fatigue_delta))
+        static_eff = max(0.20, 1.0 - 0.80 * self.app_fatigue)
+        app_thrust = 0.35 * hold * static_eff + 1.15 * 0.5 * (stroke_l + stroke_r) + 0.55 * alt_bonus
+        app_turn = (app_l - app_r) * (0.55 + 0.45 * static_eff) + 0.35 * (
+            (app_l - self.prev_app_l) - (app_r - self.prev_app_r)
+        )
+        self.prev_app_l = app_l
+        self.prev_app_r = app_r
         dev = 0.0 if self.appendage_type == "none" else min(1.0, max(0.15, self.appendage_development))
 
         # Fluid propulsion (undulation / fins) requires viscous medium; air (low viscosity) gives poor fluid push
@@ -149,6 +166,7 @@ class SegmentedBody:
         self.y += dy
         step_dist = math.hypot(dx, dy)
         self.total_distance += step_dist
+        self.last_speed = forward_speed
 
         # Dragging a limbless or finned body on land consumes extra metabolic effort;
         # holding a rigid C-bend posture also costs mild isometric tension, and
