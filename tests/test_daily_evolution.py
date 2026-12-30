@@ -628,9 +628,9 @@ def test_format_daily_report_adjust_action() -> None:
         "recommended_event": None,
     }
     md = _format_daily_report(result, "2026-12-24")
-    assert "【推奨アクション：環境パラメータ調整】 `栄養減`" in md
+    assert "【次回自動調整予定：環境パラメータ調整】 `栄養減`" in md
     assert "そのまま放置（現行維持）" not in md
-    assert "このメールに `栄養減` と返信してください" in md
+    assert "止めたい場合は `自動停止`" in md
 
 
 def test_dynamic_brain_energy_cost_favors_sparse_quiet_brains() -> None:

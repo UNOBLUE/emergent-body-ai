@@ -305,6 +305,8 @@ def run_daily_cycle(
     if directive is not None and not directive.is_empty():
         if directive.strategy is not None:
             cp.strategy = directive.strategy
+        if directive.auto_events_enabled is not None:
+            cp.auto_events_enabled = directive.auto_events_enabled
         cp.env_params = apply_directive_to_params(cp.env_params, directive)
         env_cfg = cp.env_params.apply_to_config(env_cfg)
         if directive.steps_override is not None:
@@ -313,34 +315,66 @@ def run_daily_cycle(
             cp.processed_message_ids.append(directive.message_id)
         applied_directive_summary = (
             f"source={directive.source}, event={directive.event}, strategy={directive.strategy}, "
-            f"nutrients_delta={directive.nutrients_delta}, raw='{directive.raw_text[:80]}'"
+            f"auto_events={cp.auto_events_enabled}, nutrients_delta={directive.nutrients_delta}, "
+            f"raw='{directive.raw_text[:80]}'"
         )
+    elif cp.auto_events_enabled and cp.history:
+        prev_advice = cp.history[-1].get("event_advice")
+        if isinstance(prev_advice, dict):
+            prev_action = str(prev_advice.get("action", "hold"))
+            prev_cmd = str(prev_advice.get("command", "")).strip()
+            if prev_action in ("trigger", "intensify", "clear", "adjust") and prev_cmd:
+                auto_dir = parse_directive_text(prev_cmd, source="auto_advice")
+                if not auto_dir.is_empty():
+                    # Guard against shrinking max_nutrients too far and triggering population crashes
+                    nut_floor = max(70, int(cp.env_params.max_population * 0.35))
+                    if auto_dir.nutrients_delta < 0 and cp.env_params.max_nutrients <= nut_floor:
+                        applied_directive_summary = f"auto_skipped(nut_floor={nut_floor}): '{prev_cmd}'"
+                    else:
+                        cp.env_params = apply_directive_to_params(cp.env_params, auto_dir)
+                        env_cfg = cp.env_params.apply_to_config(env_cfg)
+                        applied_directive_summary = (
+                            f"source=auto_advice, action={prev_action}, event={auto_dir.event}, "
+                            f"nutrients_delta={auto_dir.nutrients_delta}, raw='{prev_cmd}'"
+                        )
 
     env = Environment2D(config=env_cfg)
     env.spawn_nutrients(rng, max_spawn=env.config.max_nutrients)
     env.spawn_obstacles(rng)
 
     if cp.organisms:
-        organisms = [
-            _build_organism(
-                s.agent_id,
-                s.root_id,
-                s.genome,
-                s.x,
-                s.y,
-                s.heading,
-                s.state,
-                neural_states=s.neural_states,
-                plastic_weights=s.plastic_weights,
-                eligibility_traces=s.eligibility_traces,
-                sensory_baseline=s.sensory_baseline,
+        organisms = []
+        for s in cp.organisms:
+            g = s.genome
+            baseline = list(s.sensory_baseline) if s.sensory_baseline else []
+            if g.num_inputs < 16:
+                add_n = 16 - g.num_inputs
+                g.input_weights = [
+                    list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
+                    for row in g.input_weights
+                ]
+                g.num_inputs = 16
+                if baseline:
+                    baseline = baseline + [0.0] * add_n
+            organisms.append(
+                _build_organism(
+                    s.agent_id,
+                    s.root_id,
+                    g,
+                    s.x,
+                    s.y,
+                    s.heading,
+                    s.state,
+                    neural_states=s.neural_states,
+                    plastic_weights=s.plastic_weights,
+                    eligibility_traces=s.eligibility_traces,
+                    sensory_baseline=baseline,
+                )
             )
-            for s in cp.organisms
-        ]
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=13, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=16, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
@@ -399,6 +433,8 @@ def run_daily_cycle(
                     new_temp_gradient_x=-env.config.temp_gradient_x,
                     relocate_fraction=0.5,
                 )
+            if local_step > 0 and local_step % 30 == 0:
+                env.relocate_nutrient_patches(rng, fraction=0.35)
             env.spawn_nutrients(rng)
             env.spawn_obstacles(rng)
             next_orgs: list[DailyOrganism] = []
@@ -955,6 +991,7 @@ def run_daily_cycle(
     recommended_event = event_advice.event
     summary["recommended_event"] = recommended_event
     summary["event_advice"] = event_advice.to_dict()
+    summary["auto_events_enabled"] = cp.auto_events_enabled
     cp.history.append(summary)
     save_checkpoint(checkpoint_path, cp)
 
@@ -1014,31 +1051,37 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         "tidal_shallows": "潮汐・干潟の形成 (`tidal_shallows`)",
         "terrestrial_bloom": "植物の上陸・陸上繁栄 (`terrestrial_bloom`)",
     }
+    auto_on = bool(s.get("auto_events_enabled", True))
+    auto_note = (
+        "次回の自動実行で適用予定です（止めたい場合は `自動停止` または `イベント解除` と返信してください）。"
+        if auto_on
+        else "現在 `自動停止` 中です（再開するには `自動再開` と返信してください）。"
+    )
     if action == "trigger":
         label = event_labels.get(str(rec_event), str(rec_event))
         approval_block = (
-            f"\n> **【推奨アクション：生物史イベント発動】 {label}**\n"
+            f"\n> **【{'次回自動発動予定' if auto_on else '停止中・提案のみ'}：生物史イベント】 {label}**\n"
             f"> **判断理由**: {reason}\n"
-            f"> **実行方法**: 適用する場合は、このメールに `{command}` と返信してください（自動発動は行いません）。\n\n"
+            f"> **実行方法**: {auto_note}\n\n"
         )
     elif action == "intensify":
         label = event_labels.get(str(rec_event), str(rec_event))
         approval_block = (
-            f"\n> **【推奨アクション：現イベントをさらに変化】 {label}**\n"
+            f"\n> **【{'次回自動強化予定' if auto_on else '停止中・提案のみ'}：現イベントをさらに変化】 {label}**\n"
             f"> **判断理由**: {reason}\n"
-            f"> **実行方法**: 段階を進める場合は、このメールに `さらに変化`（または同じイベント名）と返信してください。\n\n"
+            f"> **実行方法**: {auto_note}\n\n"
         )
     elif action == "clear":
         approval_block = (
-            f"\n> **【推奨アクション：現行イベント解除】 `{command}`**\n"
+            f"\n> **【{'次回自動解除予定' if auto_on else '停止中・提案のみ'}：現行イベント解除】 `{command}`**\n"
             f"> **判断理由**: {reason}\n"
-            f"> **実行方法**: 解除する場合は、このメールに `イベント解除` と返信してください。\n\n"
+            f"> **実行方法**: {auto_note}\n\n"
         )
     elif action == "adjust":
         approval_block = (
-            f"\n> **【推奨アクション：環境パラメータ調整】 `{command}`**\n"
+            f"\n> **【{'次回自動調整予定' if auto_on else '停止中・提案のみ'}：環境パラメータ調整】 `{command}`**\n"
             f"> **判断理由**: {reason}\n"
-            f"> **実行方法**: 適用する場合は、このメールに `{command}` と返信してください（自動実行は行いません）。\n\n"
+            f"> **実行方法**: {auto_note}\n\n"
         )
     else:
         approval_block = (
@@ -1095,7 +1138,7 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"このメールにそのまま返信すると、次回の自動実行で指示が反映されます：\n"
         f"- 生物史イベント: `カンブリア爆発` / `スノーボールアース` / `隕石衝突` / `大酸化` / `気候変動` / `干潟` / `植物上陸` / `さらに変化` / `イベント解除`\n"
         f"- 環境調整: `栄養増` / `栄養減` / `乾燥強` / `乾燥弱` / `寒冷` / `温暖` / `個体数増` / `個体数減` / `海洋時代`\n"
-        f"- 制御モード: `適応` / `固定` / `ランダム`\n"
+        f"- 制御モード: `適応` / `固定` / `ランダム` / `自動停止` / `自動再開`\n"
     )
 
 
@@ -1176,7 +1219,7 @@ def main() -> int:
         from notify_gmail import send_email
 
         day_num = result["summary"]["day"]  # type: ignore[index]
-        rec_tag = "【要許可: 生物史イベント提案】" if result.get("recommended_event") else ""
+        rec_tag = "【次回自動適用予定】" if result.get("recommended_event") else ""
         subject = f"[emergent-body-ai] {rec_tag}Day {day_num} 進化観察レポート ({today})"
         send_email(
             subject,
