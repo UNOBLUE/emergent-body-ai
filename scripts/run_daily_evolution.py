@@ -326,10 +326,19 @@ def run_daily_cycle(
             if prev_action in ("trigger", "intensify", "clear", "adjust") and prev_cmd:
                 auto_dir = parse_directive_text(prev_cmd, source="auto_advice")
                 if not auto_dir.is_empty():
-                    # Guard against shrinking max_nutrients too far and triggering population crashes
-                    nut_floor = max(70, int(cp.env_params.max_population * 0.35))
-                    if auto_dir.nutrients_delta < 0 and cp.env_params.max_nutrients <= nut_floor:
-                        applied_directive_summary = f"auto_skipped(nut_floor={nut_floor}): '{prev_cmd}'"
+                    # Guard against shrinking max_nutrients too far or intensifying during population crashes
+                    nut_floor = max(70, int(cp.env_params.max_population * 0.42))
+                    low_pop_floor = max(30, int(cp.env_params.max_population * 0.30))
+                    if prev_action == "intensify" and len(cp.organisms) < low_pop_floor:
+                        applied_directive_summary = (
+                            f"auto_skipped(low_pop={len(cp.organisms)}<{low_pop_floor}): '{prev_cmd}'"
+                        )
+                    elif auto_dir.nutrients_delta < 0 and (
+                        cp.env_params.max_nutrients <= nut_floor or len(cp.organisms) < low_pop_floor
+                    ):
+                        applied_directive_summary = (
+                            f"auto_skipped(nut_floor={nut_floor}, pop={len(cp.organisms)}): '{prev_cmd}'"
+                        )
                     else:
                         cp.env_params = apply_directive_to_params(cp.env_params, auto_dir)
                         env_cfg = cp.env_params.apply_to_config(env_cfg)
