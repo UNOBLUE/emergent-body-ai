@@ -72,6 +72,8 @@ class Environment2D:
     obstacles: list[Obstacle] = field(default_factory=list)
     patch_centers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     food_value_polarity: int = 1  # +1: cue 0 rewarding, -1: cue 1 rewarding
+    good_foraged_count: int = 0
+    bad_foraged_count: int = 0
 
     def _zone_bounds(self, target: int) -> dict[str, tuple[float, float, int]]:
         w = self.config.width
@@ -428,6 +430,13 @@ class Environment2D:
                 return False
         return True
 
+    def good_food_ratio(self) -> float:
+        """Return fraction of foraged nutrients matching the active rewarding cue (0.5 if none)."""
+        total = self.good_foraged_count + self.bad_foraged_count
+        if total == 0:
+            return 0.5
+        return round(self.good_foraged_count / total, 4)
+
     def forage(self, x: float, y: float, reach: float = 1.2) -> float:
         """Consume any nutrient within reach and return total energy gained."""
         gained = 0.0
@@ -435,9 +444,14 @@ class Environment2D:
         rewarding_cue = 0 if self.food_value_polarity >= 0 else 1
         for n in self.nutrients:
             if math.hypot(n.x - x, n.y - y) <= max(reach, n.radius):
-                if self.config.reversible_food_cues and n.cue_type != rewarding_cue:
-                    # Non-rewarding cue delivers minimal calories minus mild toxin cost
-                    gained += n.amount * 0.10 - 0.12
+                if self.config.reversible_food_cues:
+                    if n.cue_type != rewarding_cue:
+                        self.bad_foraged_count += 1
+                        # Non-rewarding cue delivers minimal calories minus mild toxin cost
+                        gained += n.amount * 0.10 - 0.12
+                    else:
+                        self.good_foraged_count += 1
+                        gained += n.amount
                 else:
                     gained += n.amount
             else:

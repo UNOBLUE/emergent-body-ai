@@ -8,7 +8,7 @@ from typing import Sequence
 
 from emergent_body_ai.body import SegmentedBody
 from emergent_body_ai.diversity import plant_forage_efficiency
-from emergent_body_ai.environment import Environment2D, EnvironmentConfig
+from emergent_body_ai.environment import Environment2D, EnvironmentConfig, NutrientSource, Obstacle
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.nervous_system import CTRNN
 from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
@@ -387,6 +387,8 @@ def evaluate_vs_random_brain(
                 total_gained += gained
                 if gained > 0.0:
                     state.consume_nutrient(gained, config=phys_cfg)
+                elif gained < 0.0:
+                    state.energy = max(0.0, state.energy + gained)
                 rf = 0.85 * rf + gained
                 drive = state.homeostatic_drive(phys_cfg)
                 brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
@@ -404,10 +406,106 @@ def evaluate_vs_random_brain(
     }
 
 
+def evaluate_occluded_memory(
+    genomes: Sequence[Genome],
+    seed: int = 42,
+    sample_limit: int = 20,
+) -> dict[str, float]:
+    """Measure working-memory steering toward a nutrient after an obstacle occludes sight.
+
+    Compares evolved brains against matched-body random brains to control for inertial drift.
+    """
+    if not genomes:
+        return {"occluded_memory_advantage": 0.0}
+    stride = max(1, len(genomes) // sample_limit)
+    sample = list(genomes[::stride][:sample_limit])
+
+    def _run_group(is_random: bool) -> float:
+        total_align = 0.0
+        count = 0
+        for idx, orig_g in enumerate(sample):
+            arng = random.Random((seed + 131) * 100 + idx)
+            g = orig_g.copy()
+            if is_random:
+                rnd = Genome.random(
+                    arng,
+                    num_segments=orig_g.num_segments,
+                    num_neurons=orig_g.num_neurons,
+                    num_inputs=orig_g.num_inputs,
+                )
+                g.weights = rnd.weights
+                g.input_weights = rnd.input_weights
+                g.output_weights = rnd.output_weights
+                g.biases = rnd.biases
+                g.taus = rnd.taus
+
+            side = 1.0 if (idx % 2 == 0) else -1.0
+            tx, ty = 40.0 + 10.0, 25.0 + side * 4.5
+            env = Environment2D(
+                config=EnvironmentConfig(
+                    width=80.0,
+                    height=50.0,
+                    max_nutrients=0,
+                    obstacle_count=0,
+                    reversible_food_cues=True,
+                )
+            )
+            env.nutrients = [NutrientSource(x=tx, y=ty, amount=0.5, cue_type=0)]
+            body = SegmentedBody(
+                x=40.0,
+                y=25.0,
+                heading=0.0,
+                num_segments=g.num_segments,
+                segment_length=g.segment_length,
+                body_width=g.body_width,
+                appendage_type=g.appendage_type,
+                appendage_development=g.appendage_development,
+                tail_propulsion_ratio=g.tail_propulsion_ratio,
+                limb_articulation=g.limb_articulation,
+                head_specialization=g.head_specialization,
+                trunk_specialization=g.trunk_specialization,
+            )
+            state = HomeostaticState(energy=0.60, temperature=0.50, integrity=1.0)
+            brain = CTRNN(genome=g)
+            adapter = SensoryAdapter(num_channels=g.num_inputs)
+            phys_cfg = PhysiologyConfig()
+
+            # Phase A (10 ticks): clear line of sight to acquire target
+            for _ in range(10):
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+                vec, _ = adapter.adapt(raw, g.adaptation_rate)
+                brain.step(vec, dt=0.1)
+                lm, rm = brain.motor_outputs(body.num_segments)
+                body.step_physics(lm, rm, muscle_strength=g.muscle_strength, dt=0.1, appendage_drive=brain.appendage_outputs())
+
+            # Phase B (10 ticks): occlude target with an obstacle halfway along the sightline
+            mx, my = 0.5 * (body.x + tx), 0.5 * (body.y + ty)
+            env.obstacles = [Obstacle(x=mx, y=my, radius=1.5)]
+            # Clear chemical cue during occlusion probe so only memory/heading persists
+            env.nutrients = []
+            for _ in range(10):
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+                vec, _ = adapter.adapt(raw, g.adaptation_rate)
+                brain.step(vec, dt=0.1)
+                lm, rm = brain.motor_outputs(body.num_segments)
+                dx, dy, _ = body.step_physics(lm, rm, muscle_strength=g.muscle_strength, dt=0.1, appendage_drive=brain.appendage_outputs())
+                dist = math.hypot(dx, dy)
+                if dist > 1e-6:
+                    to_x, to_y = tx - body.x, ty - body.y
+                    to_len = math.hypot(to_x, to_y)
+                    if to_len > 1e-6:
+                        total_align += (dx * to_x + dy * to_y) / (dist * to_len)
+                        count += 1
+        return total_align / max(1, count)
+
+    return {"occluded_memory_advantage": round(_run_group(False) - _run_group(True), 4)}
+
+
 def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[str, float]:
     """Run all cognitive benchmarks and merge metrics."""
     rev = evaluate_reversal_learning(genomes, seed=seed)
     conf = evaluate_goal_conflict(genomes, seed=seed)
+    occ = evaluate_occluded_memory(genomes, seed=seed)
     null_seeds = (seed, seed + 59, seed + 160)
     null_runs = [evaluate_vs_random_brain(genomes, seed=s) for s in null_seeds]
     null_cmp = {
@@ -418,4 +516,4 @@ def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[
         "brain_sparsity": compute_brain_sparsity(genomes),
         "brain_mean_abs_w": compute_brain_mean_abs_weight(genomes),
     }
-    return {**rev, **conf, **null_cmp, **brain_stats}
+    return {**rev, **conf, **occ, **null_cmp, **brain_stats}
