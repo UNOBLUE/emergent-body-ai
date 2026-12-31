@@ -115,11 +115,11 @@ class BodySensors:
         env: Environment2D,
         state: HomeostaticState,
         genome: Genome,
-        neighbors: Sequence[tuple[float, float, float]],
+        neighbors: Sequence[tuple[float, ...]],
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 20-dimensional sensory vector adding occluded remote vision, proprioception, cue type, and dual odor.
+        """Return 23-dimensional sensory vector adding occluded remote vision, proprioception, cue type, dual odor, and social physics.
 
         When env.config.reversible_food_cues is True, channels 0-2 encode Type A odor
         [intensity, lateral, forward] and channels 17-19 encode Type B odor
@@ -131,8 +131,10 @@ class BodySensors:
         [mean_bend_norm, speed_norm, appendage_fatigue]
         1 nutrient cue-type channel:
         [remote_nutrient_cue_type] (+1 for Type A, -1 for Type B, 0 if none visible)
-        and 3 Type B odor channels:
+        3 Type B odor channels:
         [chem_b_intensity, chem_b_lateral, chem_b_forward]
+        and 3 physical social channels (ch 20-22):
+        [remote_agent_closing_speed, local_crowd_density, remote_agent_morph_similarity]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -186,32 +188,54 @@ class BodySensors:
                     rem_nut_lat = (-ux * sin_h + uy * cos_h) * prox * genome.chemotaxis_sensitivity
                     rem_nut_cue = 1.0 if n.cue_type == 0 else -1.0
 
-        # 3: Remote agent signed lateral threat/prey steering cue in extended range
+        # 3: Remote agent signed lateral threat/prey steering cue & physical social cues in extended range
         self_size = body.effective_size
+        self_vx, self_vy = body.last_vx, body.last_vy
+        self_sig = body.observable_signature()
         rem_threat = 0.0
+        rem_closing = 0.0
+        rem_sim = 0.0
+        nearby_visible_count = 0
         best_ag_d2 = vr2
         pred_bias = -0.35 if genome.predation_trait >= 0.35 else 0.15
         for nb in neighbors:
             ox, oy, osize = nb[0], nb[1], nb[2]
             ospeed = nb[3] if len(nb) >= 4 else 1.0
+            ovx = nb[4] if len(nb) >= 6 else 0.0
+            ovy = nb[5] if len(nb) >= 6 else 0.0
+            osig = nb[6] if len(nb) >= 7 else None
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
             # Motion-coupled detectability: stationary targets are harder to spot at long range
             vis_scale = 0.55 + 0.45 * min(1.0, max(0.0, ospeed) / 0.8)
             ag_vr = eff_vision_range * vis_scale
-            if 1e-9 < d2 < best_ag_d2 and d2 <= ag_vr * ag_vr:
+            if 1e-9 < d2 <= ag_vr * ag_vr:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
-                if fwd > agent_fwd_min and env.has_line_of_sight(body.x, body.y, ox, oy):
-                    best_ag_d2 = d2
-                    prox = max(0.0, 1.0 - dist / ag_vr)
-                    lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
-                    valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
-                    # Threat (>0) on left (+lat) -> +val (steer right/away)
-                    # Prey (<0) on left (+lat) -> -val (steer left/toward)
-                    rem_threat = prox * lat * valence
+                in_crowd_or_fov = d2 <= 36.0 or fwd > agent_fwd_min
+                if in_crowd_or_fov and env.has_line_of_sight(body.x, body.y, ox, oy):
+                    nearby_visible_count += 1
+                    if d2 < best_ag_d2 and fwd > agent_fwd_min:
+                        best_ag_d2 = d2
+                        prox = max(0.0, 1.0 - dist / ag_vr)
+                        lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
+                        valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
+                        # Threat (>0) on left (+lat) -> +val (steer right/away)
+                        # Prey (<0) on left (+lat) -> -val (steer left/toward)
+                        rem_threat = prox * lat * valence
+                        # Relative closing speed (+ approaching self, - receding)
+                        closing = -((ovx - self_vx) * ux + (ovy - self_vy) * uy)
+                        rem_closing = max(-1.0, min(1.0, closing / 1.5)) * prox
+                        # External morphological similarity (observable body traits only)
+                        if osig is not None and len(osig) == len(self_sig):
+                            mean_diff = sum(abs(a - b) for a, b in zip(self_sig, osig)) / len(self_sig)
+                            sim = max(-1.0, min(1.0, 1.0 - 2.0 * (mean_diff / 0.5)))
+                            rem_sim = sim * prox
+                        else:
+                            rem_sim = 0.0
+        local_crowd_density = min(1.0, nearby_visible_count / 6.0)
 
         # 4: Remote obstacle ahead with signed left/right lateral direction
         rem_obs = 0.0
@@ -267,6 +291,9 @@ class BodySensors:
             chem_b_intensity,
             chem_b_lateral,
             chem_b_forward,
+            rem_closing,
+            local_crowd_density,
+            rem_sim,
         ]
 
 
