@@ -208,29 +208,29 @@ def test_continuous_spatial_food_cues_coexist_across_space_and_glide_smoothly() 
 
     assert pos_a_point is not None and pos_b_point is not None and ecotone_point is not None
 
-    # Type A ripe region favors cue_type=0
+    # Type A ripe region favors cue_type=0 and off-season cue_type=1 carries mild cost
     ax, ay = pos_a_point
     env.nutrients = [NutrientSource(x=ax, y=ay, amount=0.5, cue_type=0)]
     ga0 = env.forage(ax, ay)
     env.nutrients = [NutrientSource(x=ax, y=ay, amount=0.5, cue_type=1)]
     ga1 = env.forage(ax, ay)
-    assert ga0 > 0.35 and ga0 > ga1
+    assert ga0 > 0.25 and ga0 > ga1 and ga1 < 0.0
 
-    # Type B ripe region favors cue_type=1
+    # Type B ripe region favors cue_type=1 and off-season cue_type=0 carries mild cost
     bx, by = pos_b_point
     env.nutrients = [NutrientSource(x=bx, y=by, amount=0.5, cue_type=0)]
     gb0 = env.forage(bx, by)
     env.nutrients = [NutrientSource(x=bx, y=by, amount=0.5, cue_type=1)]
     gb1 = env.forage(bx, by)
-    assert gb1 > 0.35 and gb1 > gb0
+    assert gb1 > 0.25 and gb1 > gb0 and gb0 < 0.0
 
-    # Ecotone region yields positive moderate energy for both types
+    # Ecotone region yields near-zero benign payoff for both types
     ex, ey = ecotone_point
     env.nutrients = [NutrientSource(x=ex, y=ey, amount=0.5, cue_type=0)]
     ge0 = env.forage(ex, ey)
     env.nutrients = [NutrientSource(x=ex, y=ey, amount=0.5, cue_type=1)]
     ge1 = env.forage(ex, ey)
-    assert ge0 > 0.10 and ge1 > 0.10
+    assert abs(ge0) < 0.10 and abs(ge1) < 0.10
 
     # Smooth temporal glide with no discontinuous jump
     before = env.food_cue_affinity_at(20.0, 25.0)
@@ -239,3 +239,49 @@ def test_continuous_spatial_food_cues_coexist_across_space_and_glide_smoothly() 
     assert abs(after - before) <= 0.051
 
     assert EnvironmentParameters().apply_to_config(cfg).continuous_spatial_food_cues is True
+
+
+def test_distinct_guild_patches_and_bipolar_aversive_plasticity() -> None:
+    from emergent_body_ai.nervous_system import CTRNN
+
+    rng = random.Random(42)
+    env = Environment2D(
+        config=EnvironmentConfig(
+            width=80.0,
+            height=50.0,
+            max_nutrients=120,
+            spatial_biomes=True,
+            patchy_nutrients=True,
+            reversible_food_cues=True,
+            continuous_spatial_food_cues=True,
+        )
+    )
+    env.spawn_nutrients(rng, max_spawn=120)
+    dots: list[float] = []
+    for _ in range(300):
+        x, y = rng.uniform(2.0, 78.0), rng.uniform(2.0, 48.0)
+        ax, ay, ai = env.chemical_gradient_at(x, y, cue_type=0)
+        bx, by, bi = env.chemical_gradient_at(x, y, cue_type=1)
+        if ai > 0.05 and bi > 0.05:
+            dots.append(ax * bx + ay * by)
+    assert len(dots) > 50
+    assert (sum(dots) / len(dots)) < 0.65
+
+    g = Genome.random(random.Random(12), num_segments=4, num_neurons=6, num_inputs=23, plasticity_enabled=True)
+    g.learning_rate = 0.2
+    g.homeostatic_mod_gain = 1.5
+    g.hebbian_coeff = 1.0
+    g.oja_decay = 0.0
+
+    b_pos = CTRNN(genome=g.copy())
+    b_neg = CTRNN(genome=g.copy())
+    inp = [1.0 if k % 2 == 0 else -1.0 for k in range(23)]
+    b_pos.step(inp, dt=0.1)
+    b_neg.step(inp, dt=0.1)
+    b_pos.apply_plasticity(modulator=0.8, dt=0.1)
+    b_neg.apply_plasticity(modulator=-0.8, dt=0.1)
+
+    d_pos_in = b_pos.plastic_input_weights[0][0] - b_pos.genome.input_weights[0][0]
+    d_neg_in = b_neg.plastic_input_weights[0][0] - b_neg.genome.input_weights[0][0]
+    assert d_pos_in != 0.0 and d_neg_in != 0.0
+    assert d_pos_in * d_neg_in < 0.0
