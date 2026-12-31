@@ -684,6 +684,18 @@ def run_daily_cycle(
                     dx = pred.body.x - prey.body.x
                     dy = pred.body.y - prey.body.y
                     if abs(dx) <= 1.1 and abs(dy) <= 1.1 and dx * dx + dy * dy <= 1.21:
+                        px, py = prey.body.x, prey.body.y
+                        prey_nearby_allies = sum(
+                            1
+                            for o in next_orgs
+                            if o is not prey
+                            and o is not pred
+                            and o.state.is_alive(phys_cfg)
+                            and o.genome.predation_trait < 0.35
+                            and abs(o.body.x - px) <= 4.0
+                            and abs(o.body.y - py) <= 4.0
+                            and math.hypot(o.body.x - px, o.body.y - py) <= 4.0
+                        )
                         if resolve_predation(
                             pred.body.effective_size * (1.0 + 0.20 * pred.genome.head_specialization),
                             pred.genome.predation_trait,
@@ -692,6 +704,7 @@ def run_daily_cycle(
                             min(1.0, prey.genome.desiccation_resistance + 0.20 * prey.genome.trunk_specialization),
                             prey.state,
                             phys_cfg,
+                            prey_nearby_allies=prey_nearby_allies,
                         ) > 0.0:
                             predation_events_in_cycle += 1
                             pred.predation_cooldown = 5

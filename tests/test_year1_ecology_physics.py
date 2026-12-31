@@ -45,3 +45,19 @@ def test_resting_appendages_recover_fatigue_faster() -> None:
     b_rest.step_physics(neutral, neutral, appendage_drive=(0.0, 0.0))
     b_mild.step_physics(neutral, neutral, appendage_drive=(0.25, 0.25))
     assert b_rest.app_fatigue < b_mild.app_fatigue
+
+
+def test_group_dilution_reduces_predation_damage() -> None:
+    from emergent_body_ai.diversity import resolve_predation
+
+    pred_solo = HomeostaticState(energy=0.8, integrity=1.0)
+    prey_solo = HomeostaticState(energy=0.8, integrity=1.0)
+    gain_solo = resolve_predation(2.5, 0.8, pred_solo, 1.5, 0.2, prey_solo, prey_nearby_allies=0)
+
+    pred_grp = HomeostaticState(energy=0.8, integrity=1.0)
+    prey_grp = HomeostaticState(energy=0.8, integrity=1.0)
+    gain_grp = resolve_predation(2.5, 0.8, pred_grp, 1.5, 0.2, prey_grp, prey_nearby_allies=4)
+
+    assert gain_solo > 0.0
+    assert prey_grp.integrity > prey_solo.integrity
+    assert gain_grp <= gain_solo

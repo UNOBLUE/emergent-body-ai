@@ -131,6 +131,7 @@ def resolve_predation(
     prey_armor: float,
     prey_state: HomeostaticState,
     phys_cfg: PhysiologyConfig = PhysiologyConfig(),
+    prey_nearby_allies: int = 0,
 ) -> float:
     """Resolve one predator-prey contact event with thermodynamic loss on non-lethal bites.
 
@@ -148,7 +149,14 @@ def resolve_predation(
     attack_cost = min(predator_state.energy * 0.28, 0.030 + 0.030 * size_ratio)
     predator_state.energy = max(0.0, predator_state.energy - attack_cost)
 
-    attack_power = predator_size * (1.0 + predator_trait) * _energy_combat_factor(predator_state.energy)
+    # Textbook confusion/dilution effect: nearby prey reduce strike effectiveness
+    confusion_factor = 1.0 / (1.0 + 0.12 * min(4, max(0, prey_nearby_allies)))
+    attack_power = (
+        predator_size
+        * (1.0 + predator_trait)
+        * _energy_combat_factor(predator_state.energy)
+        * confusion_factor
+    )
     defense_power = prey_size * (1.1 + 0.4 * prey_armor) * _energy_combat_factor(prey_state.energy)
     if attack_power <= defense_power:
         return 0.0
