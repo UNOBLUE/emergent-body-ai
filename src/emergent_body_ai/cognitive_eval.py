@@ -391,7 +391,11 @@ def evaluate_vs_random_brain(
                     state.energy = max(0.0, state.energy + gained)
                 rf = 0.85 * rf + gained
                 drive = state.homeostatic_drive(phys_cfg)
-                brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
+                brain.apply_plasticity(
+                    modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm,
+                    dt=0.1,
+                    return_magnitude=False,
+                )
                 env.spawn_nutrients(env_rng, max_spawn=cfg.max_nutrients)
             if state.is_alive(phys_cfg):
                 alive += 1

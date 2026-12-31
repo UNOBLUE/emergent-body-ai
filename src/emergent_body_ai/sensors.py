@@ -94,7 +94,8 @@ class BodySensors:
 
         cos_h = math.cos(body.heading)
         sin_h = math.sin(body.heading)
-        for ox, oy, osize in neighbors:
+        for nb in neighbors:
+            ox, oy, osize = nb[0], nb[1], nb[2]
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
@@ -118,14 +119,20 @@ class BodySensors:
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 17-dimensional sensory vector adding occluded remote vision, proprioception, and food cue type.
+        """Return 20-dimensional sensory vector adding occluded remote vision, proprioception, cue type, and dual odor.
+
+        When env.config.reversible_food_cues is True, channels 0-2 encode Type A odor
+        [intensity, lateral, forward] and channels 17-19 encode Type B odor
+        [intensity, lateral, forward].
 
         Adds 4 remote channels:
         [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_lateral_threat, remote_obstacle_ahead]
         3 proprioceptive channels:
         [mean_bend_norm, speed_norm, appendage_fatigue]
-        and 1 nutrient cue-type channel:
+        1 nutrient cue-type channel:
         [remote_nutrient_cue_type] (+1 for Type A, -1 for Type B, 0 if none visible)
+        and 3 Type B odor channels:
+        [chem_b_intensity, chem_b_lateral, chem_b_forward]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -184,17 +191,22 @@ class BodySensors:
         rem_threat = 0.0
         best_ag_d2 = vr2
         pred_bias = -0.35 if genome.predation_trait >= 0.35 else 0.15
-        for ox, oy, osize in neighbors:
+        for nb in neighbors:
+            ox, oy, osize = nb[0], nb[1], nb[2]
+            ospeed = nb[3] if len(nb) >= 4 else 1.0
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
-            if 1e-9 < d2 < best_ag_d2:
+            # Motion-coupled detectability: stationary targets are harder to spot at long range
+            vis_scale = 0.55 + 0.45 * min(1.0, max(0.0, ospeed) / 0.8)
+            ag_vr = eff_vision_range * vis_scale
+            if 1e-9 < d2 < best_ag_d2 and d2 <= ag_vr * ag_vr:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
                 if fwd > agent_fwd_min and env.has_line_of_sight(body.x, body.y, ox, oy):
                     best_ag_d2 = d2
-                    prox = max(0.0, 1.0 - dist / eff_vision_range)
+                    prox = max(0.0, 1.0 - dist / ag_vr)
                     lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
                     valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
                     # Threat (>0) on left (+lat) -> +val (steer right/away)
@@ -227,7 +239,35 @@ class BodySensors:
         speed_norm = max(0.0, min(1.0, body.last_speed / 2.5))
         app_fatigue = max(0.0, min(1.0, body.app_fatigue))
 
-        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs, mean_bend_norm, speed_norm, app_fatigue, rem_nut_cue]
+        # 8-10 (append as ch 17-19): Separate Type A / Type B odor channels when reversible cues are active
+        chem_b_intensity = 0.0
+        chem_b_lateral = 0.0
+        chem_b_forward = 0.0
+        if env.config.reversible_food_cues:
+            head_chem_scale = 0.90 + 0.50 * head_spec
+            chem_scale = genome.chemotaxis_sensitivity * head_chem_scale
+            adx, ady, aint = env.chemical_gradient_at(body.x, body.y, cue_type=0)
+            base[0] = aint * chem_scale
+            base[1] = (-adx * sin_h + ady * cos_h) * aint * chem_scale
+            base[2] = (adx * cos_h + ady * sin_h) * aint * chem_scale
+            bdx, bdy, bint = env.chemical_gradient_at(body.x, body.y, cue_type=1)
+            chem_b_intensity = bint * chem_scale
+            chem_b_lateral = (-bdx * sin_h + bdy * cos_h) * bint * chem_scale
+            chem_b_forward = (bdx * cos_h + bdy * sin_h) * bint * chem_scale
+
+        return base + [
+            rem_nut_fwd,
+            rem_nut_lat,
+            rem_threat,
+            rem_obs,
+            mean_bend_norm,
+            speed_norm,
+            app_fatigue,
+            rem_nut_cue,
+            chem_b_intensity,
+            chem_b_lateral,
+            chem_b_forward,
+        ]
 
 
 @dataclass

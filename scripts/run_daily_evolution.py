@@ -357,13 +357,13 @@ def run_daily_cycle(
         for s in cp.organisms:
             g = s.genome
             baseline = list(s.sensory_baseline) if s.sensory_baseline else []
-            if g.num_inputs < 17:
-                add_n = 17 - g.num_inputs
+            if g.num_inputs < 20:
+                add_n = 20 - g.num_inputs
                 g.input_weights = [
                     list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                     for row in g.input_weights
                 ]
-                g.num_inputs = 17
+                g.num_inputs = 20
                 if baseline:
                     baseline = baseline + [0.0] * add_n
             organisms.append(
@@ -384,7 +384,7 @@ def run_daily_cycle(
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=17, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=20, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
@@ -445,14 +445,14 @@ def run_daily_cycle(
                 )
             if local_step > 0 and local_step % 30 == 0:
                 env.relocate_nutrient_patches(rng, fraction=0.35)
-            if local_step > 0 and local_step % 120 == 0:
+            if local_step > 0 and local_step % 360 == 0:
                 env.flip_food_value_polarity()
             env.spawn_nutrients(rng)
             env.spawn_obstacles(rng)
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
             positions = [
-                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.effective_size)
+                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.effective_size, o.body.last_speed)
                 for o in organisms
             ]
             seasonal_offset = 0.08 * math.sin(2.0 * math.pi * cp.total_steps / 240.0)
@@ -466,8 +466,8 @@ def run_daily_cycle(
 
                 ox, oy = org.body.x, org.body.y
                 neighbors = [
-                    (nx, ny, nsize)
-                    for nid, _, nx, ny, nsize in positions
+                    (nx, ny, nsize, nspeed)
+                    for nid, _, nx, ny, nsize, nspeed in positions
                     if nid != org.agent_id and abs(nx - ox) <= 18.0 and abs(ny - oy) <= 18.0
                 ]
                 kin_nearby = any(
@@ -475,7 +475,7 @@ def run_daily_cycle(
                     and abs(nx - ox) <= 2.0
                     and abs(ny - oy) <= 2.0
                     and math.hypot(nx - ox, ny - oy) <= 2.0
-                    for nid, rid, nx, ny, _ in positions
+                    for nid, rid, nx, ny, _, _ in positions
                     if nid != org.agent_id
                 )
                 org.body.apply_growth(org.state.maturity(phys_cfg))
@@ -601,7 +601,11 @@ def run_daily_cycle(
                 step_drives.append(drive)
                 epoch_drives.append(drive)
 
-                org.brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
+                org.brain.apply_plasticity(
+                    modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm,
+                    dt=0.1,
+                    return_magnitude=False,
+                )
                 if org.state.is_alive(step_cfg):
                     archive.update(
                         genome=org.genome,
@@ -680,6 +684,18 @@ def run_daily_cycle(
                     dx = pred.body.x - prey.body.x
                     dy = pred.body.y - prey.body.y
                     if abs(dx) <= 1.1 and abs(dy) <= 1.1 and dx * dx + dy * dy <= 1.21:
+                        px, py = prey.body.x, prey.body.y
+                        prey_nearby_allies = sum(
+                            1
+                            for o in next_orgs
+                            if o is not prey
+                            and o is not pred
+                            and o.state.is_alive(phys_cfg)
+                            and o.genome.predation_trait < 0.35
+                            and abs(o.body.x - px) <= 4.0
+                            and abs(o.body.y - py) <= 4.0
+                            and math.hypot(o.body.x - px, o.body.y - py) <= 4.0
+                        )
                         if resolve_predation(
                             pred.body.effective_size * (1.0 + 0.20 * pred.genome.head_specialization),
                             pred.genome.predation_trait,
@@ -688,6 +704,7 @@ def run_daily_cycle(
                             min(1.0, prey.genome.desiccation_resistance + 0.20 * prey.genome.trunk_specialization),
                             prey.state,
                             phys_cfg,
+                            prey_nearby_allies=prey_nearby_allies,
                         ) > 0.0:
                             predation_events_in_cycle += 1
                             pred.predation_cooldown = 5
