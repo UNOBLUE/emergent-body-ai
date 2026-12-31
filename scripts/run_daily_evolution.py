@@ -742,6 +742,7 @@ def run_daily_cycle(
                             prey.state,
                             phys_cfg,
                             prey_nearby_allies=nearby_interference,
+                            prey_trait=prey.genome.predation_trait,
                         ) > 0.0:
                             predation_events_in_cycle += 1
                             pred.predation_cooldown = 18
@@ -764,7 +765,12 @@ def run_daily_cycle(
                 if organisms:
                     # Preserve the evolved lineage during bottlenecks by mutating the fittest living survivor
                     # rather than overwriting it with an older small-brain elite from the archive.
+                    # Prevent 100%-predator cannibal locks by preferring living herbivores once predators >= 25%.
+                    pred_share = sum(1 for o in organisms if o.genome.predation_trait >= 0.35) / len(organisms)
+                    herb_survivors = [o for o in organisms if o.genome.predation_trait < 0.35]
                     best_survivor = max(organisms, key=lambda o: o.state.fitness_score(phys_cfg))
+                    if pred_share >= 0.25 and herb_survivors:
+                        best_survivor = max(herb_survivors, key=lambda o: o.state.fitness_score(phys_cfg))
                     child_genome = best_survivor.genome.mutate(
                         rng,
                         mutate_plasticity=True,

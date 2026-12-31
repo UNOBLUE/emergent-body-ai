@@ -341,3 +341,22 @@ def test_archive_sample_predator_genome_prefers_evolved_brain_size() -> None:
         assert picked is not None
         assert picked.num_neurons == 24
         assert picked.predation_trait >= 0.35
+
+
+def test_prey_digestibility_favors_herbivores_while_allowing_apex_predators() -> None:
+    from emergent_body_ai.diversity import resolve_predation
+
+    p_herb = HomeostaticState(energy=0.45, integrity=1.0)
+    prey_h = HomeostaticState(energy=0.70, integrity=1.0)
+    gain_from_herb = resolve_predation(2.8, 0.55, p_herb, 1.2, 0.1, prey_h, prey_trait=0.0)
+
+    p_carn = HomeostaticState(energy=0.45, integrity=1.0)
+    prey_c = HomeostaticState(energy=0.70, integrity=1.0)
+    gain_from_carn = resolve_predation(2.8, 0.55, p_carn, 1.2, 0.1, prey_c, prey_trait=0.9)
+    assert gain_from_herb > gain_from_carn > 0.0
+
+    # Apex specialist digests carnivorous prey better than an omnivore
+    p_apex = HomeostaticState(energy=0.45, integrity=1.0)
+    prey_c2 = HomeostaticState(energy=0.70, integrity=1.0)
+    gain_apex = resolve_predation(2.8, 0.95, p_apex, 1.2, 0.1, prey_c2, prey_trait=0.9)
+    assert gain_apex > gain_from_carn

@@ -146,6 +146,7 @@ def resolve_predation(
     prey_state: HomeostaticState,
     phys_cfg: PhysiologyConfig = PhysiologyConfig(),
     prey_nearby_allies: float = 0.0,
+    prey_trait: float = 0.0,
 ) -> float:
     """Resolve one predator-prey contact event with thermodynamic loss on non-lethal bites.
 
@@ -175,8 +176,13 @@ def resolve_predation(
     if attack_power <= defense_power:
         return 0.0
 
-    # Obligate carnivores digest meat more efficiently than omnivores
+    # Obligate carnivores digest meat more efficiently than omnivores;
+    # carnivorous prey have tougher tissue/bioaccumulated toxins (lower digestibility),
+    # though highly specialized apex predators handle them better than omnivores.
     meat_efficiency = 0.90 if predator_trait >= 0.70 else 0.70
+    pt_clamped = min(1.0, max(0.0, predator_trait))
+    prey_t_clamped = min(1.0, max(0.0, prey_trait))
+    prey_digestibility = max(0.40, min(1.0, 1.0 - (0.45 - 0.20 * pt_clamped) * prey_t_clamped))
 
     # Damage scales with attack/defense power ratio; overwhelming size/power consumes prey completely
     power_ratio = attack_power / max(1e-6, defense_power)
@@ -187,12 +193,12 @@ def resolve_predation(
         stolen = prey_state.energy
         prey_state.energy = 0.0
         biomass_yield = 0.14 * min(3.0, max(0.2, prey_size))
-        absorbed = (stolen + biomass_yield) * meat_efficiency
+        absorbed = (stolen + biomass_yield) * meat_efficiency * prey_digestibility
     else:
         # Non-lethal bite: no phantom biomass created, and digestive loss ensures net-negative sum
         stolen = min(prey_state.energy * 0.50, 0.45) * min(1.0, damage / 0.30)
         prey_state.energy = max(0.0, prey_state.energy - stolen)
-        absorbed = stolen * meat_efficiency
+        absorbed = stolen * meat_efficiency * prey_digestibility
 
     return predator_state.consume_nutrient(absorbed, phys_cfg)
 
