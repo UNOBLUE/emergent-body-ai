@@ -58,7 +58,7 @@ def test_sense_with_remote_appends_proprioception_channels() -> None:
         body.step_physics([0.9, 0.9, 0.9], [0.1, 0.1, 0.1], appendage_drive=(1.0, 1.0))
 
     vec = BodySensors.sense_with_remote(body, env, state, g, [], phys)
-    assert len(vec) == 25
+    assert len(vec) == 28
     mean_bend_norm, speed_norm, app_fatigue = vec[13], vec[14], vec[15]
     assert -1.0 <= mean_bend_norm <= 1.0 and mean_bend_norm > 0.0
     assert 0.0 <= speed_norm <= 1.0 and speed_norm > 0.0

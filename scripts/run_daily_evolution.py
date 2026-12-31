@@ -369,13 +369,13 @@ def run_daily_cycle(
         for s in cp.organisms:
             g = s.genome
             baseline = list(s.sensory_baseline) if s.sensory_baseline else []
-            if g.num_inputs < 25:
-                add_n = 25 - g.num_inputs
+            if g.num_inputs < 28:
+                add_n = 28 - g.num_inputs
                 g.input_weights = [
                     list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                     for row in g.input_weights
                 ]
-                g.num_inputs = 25
+                g.num_inputs = 28
                 if baseline:
                     baseline = baseline + [0.0] * add_n
             organisms.append(
@@ -396,7 +396,7 @@ def run_daily_cycle(
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=25, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=28, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
@@ -486,6 +486,7 @@ def run_daily_cycle(
                     o.body.last_vy,
                     o.body.observable_signature(),
                     o.brain.signal_output(),
+                    o.brain.signal_quality(),
                 )
                 for o in organisms
             ]
@@ -500,8 +501,8 @@ def run_daily_cycle(
 
                 ox, oy = org.body.x, org.body.y
                 neighbors = [
-                    (nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal)
-                    for nid, _, nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal in positions
+                    (nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal, nsigq)
+                    for nid, _, nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal, nsigq in positions
                     if nid != org.agent_id and abs(nx - ox) <= 18.0 and abs(ny - oy) <= 18.0
                 ]
                 kin_nearby = any(
@@ -509,12 +510,14 @@ def run_daily_cycle(
                     and abs(nx - ox) <= 2.0
                     and abs(ny - oy) <= 2.0
                     and math.hypot(nx - ox, ny - oy) <= 2.0
-                    for nid, rid, nx, ny, _, _, _, _, _, _ in positions
+                    for nid, rid, nx, ny, _, _, _, _, _, _, _ in positions
                     if nid != org.agent_id
                 )
                 org.body.apply_growth(org.state.maturity(phys_cfg))
                 prev_drive = org.state.homeostatic_drive(phys_cfg)
-                raw = BodySensors.sense_with_remote(org.body, env, org.state, org.genome, neighbors, phys_cfg)
+                raw = BodySensors.sense_with_remote(
+                    org.body, env, org.state, org.genome, neighbors, phys_cfg, sim_step=cp.total_steps
+                )
                 vec, cm = org.adapter.adapt(raw, org.genome.adaptation_rate)
 
                 deficit = max(0.0, phys_cfg.optimal_energy - org.state.energy)
@@ -830,13 +833,13 @@ def run_daily_cycle(
                     mean_n = sum(o.genome.num_neurons for o in organisms) / len(organisms)
                     migrant = archive.sample_predator_genome(rng, min_neurons=int(mean_n * 0.6))
                     if migrant is not None:
-                        if migrant.num_inputs < 25:
-                            add_n = 25 - migrant.num_inputs
+                        if migrant.num_inputs < 28:
+                            add_n = 28 - migrant.num_inputs
                             migrant.input_weights = [
                                 list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                                 for row in migrant.input_weights
                             ]
-                            migrant.num_inputs = 25
+                            migrant.num_inputs = 28
                         migrant = migrant.mutate(
                             rng,
                             mutation_rate=0.12,

@@ -82,7 +82,7 @@ def test_social_physics_closing_speed_crowd_and_similarity() -> None:
     v_recede = BodySensors.sense_with_remote(
         body, env, state, g, [(28.0, 25.0, 1.5, 1.0, 1.0, 0.0, diff_sig)], PhysiologyConfig(), vision_range=18.0
     )
-    assert len(v_approach) == 25
+    assert len(v_approach) == 28
     assert v_approach[20] > 0.0
     assert v_recede[20] < 0.0
     assert v_approach[22] > 0.0
@@ -415,3 +415,31 @@ def test_ambient_signal_perception_and_drifting_current() -> None:
     )
     assert v_block[23] == 0.0
     assert v_block[24] == 0.0
+
+
+def test_signal_quality_cover_stealth_and_multitimescale_rhythms() -> None:
+    cfg = EnvironmentConfig(width=80.0, height=50.0, max_nutrients=0, obstacle_count=0)
+    env = Environment2D(config=cfg)
+    body = SegmentedBody(x=20.0, y=25.0, heading=0.0, num_segments=4)
+    state = HomeostaticState(energy=0.6, temperature=0.5, integrity=1.0)
+    g = Genome.random(random.Random(29), num_segments=4, num_neurons=8, num_inputs=28)
+    g.head_specialization = 0.2  # eff_vision_range = 18.0
+    sig = body.observable_signature()
+
+    # Loud emitter at distance 11.5 with quality=-0.75 is detectable and reports quality in ch 25
+    v_loud = BodySensors.sense_with_remote(
+        body, env, state, g, [(31.5, 25.0, 1.5, 0.0, 0.0, 0.0, sig, 0.9, -0.75)], PhysiologyConfig(), sim_step=180
+    )
+    assert len(v_loud) == 28
+    assert v_loud[23] > 0.0
+    assert abs(v_loud[25] - (-0.75)) < 1e-6
+    assert abs(v_loud[26] - 1.0) < 1e-6  # sin(2*pi*180/720) = 1.0
+    assert abs(v_loud[27]) < 1e-6        # sin(2*pi*180/180) = 0.0
+
+    # Silent emitter at same distance 11.5 is outside vision range (18 * 0.50 = 9.0)
+    v_silent = BodySensors.sense_with_remote(
+        body, env, state, g, [(31.5, 25.0, 1.5, 0.0, 0.0, 0.0, sig, 0.0, -0.75)], PhysiologyConfig(), sim_step=0
+    )
+    assert v_silent[11] == 0.0
+    assert v_silent[23] == 0.0
+    assert v_silent[25] == 0.0

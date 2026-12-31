@@ -355,7 +355,7 @@ def evaluate_vs_random_brain(
                 if not state.is_alive(phys_cfg):
                     break
                 prev_drive = state.homeostatic_drive(phys_cfg)
-                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg, sim_step=step_idx)
                 vec, cm = adapter.adapt(raw, g.adaptation_rate)
                 deficit = max(0.0, phys_cfg.optimal_energy - state.energy)
                 nm = min(1.0, max(-1.0, deficit * 2.0 + g.exploration_drive_bias - rf * 2.5))
@@ -488,8 +488,8 @@ def evaluate_occluded_memory(
             phys_cfg = PhysiologyConfig()
 
             # Phase A (10 ticks): clear line of sight to acquire target
-            for _ in range(10):
-                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+            for t_idx in range(10):
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg, sim_step=t_idx)
                 vec, _ = adapter.adapt(raw, g.adaptation_rate)
                 brain.step(vec, dt=0.1)
                 lm, rm = brain.motor_outputs(body.num_segments)
@@ -500,8 +500,8 @@ def evaluate_occluded_memory(
             env.obstacles = [Obstacle(x=mx, y=my, radius=1.5)]
             # Clear chemical cue during occlusion probe so only memory/heading persists
             env.nutrients = []
-            for _ in range(10):
-                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg)
+            for t_idx in range(10):
+                raw = BodySensors.sense_with_remote(body, env, state, g, [], phys_cfg, sim_step=10 + t_idx)
                 vec, _ = adapter.adapt(raw, g.adaptation_rate)
                 brain.step(vec, dt=0.1)
                 lm, rm = brain.motor_outputs(body.num_segments)

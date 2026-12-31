@@ -24,7 +24,7 @@ def test_dual_odor_separates_type_a_and_type_b_directions() -> None:
     g = Genome.random(random.Random(9), num_segments=4, num_neurons=8, num_inputs=20)
 
     vec = BodySensors.sense_with_remote(body, env, state, g, [], PhysiologyConfig())
-    assert len(vec) == 25
+    assert len(vec) == 28
     # Type A (ch 0-2): positive intensity, positive lateral (+left)
     assert vec[0] > 0.0
     assert vec[1] > 0.0
