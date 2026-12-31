@@ -30,6 +30,8 @@ class SegmentedBody:
     prev_app_r: float = 0.0
     app_fatigue: float = 0.0
     last_speed: float = 0.0
+    last_vx: float = 0.0
+    last_vy: float = 0.0
 
     def __post_init__(self) -> None:
         self.num_segments = min(7, max(3, self.num_segments))
@@ -168,6 +170,8 @@ class SegmentedBody:
         step_dist = math.hypot(dx, dy)
         self.total_distance += step_dist
         self.last_speed = forward_speed
+        self.last_vx = math.cos(self.heading) * forward_speed
+        self.last_vy = math.sin(self.heading) * forward_speed
 
         # Dragging a limbless or finned body on land consumes extra metabolic effort;
         # holding a rigid C-bend posture also costs mild isometric tension, and
@@ -181,6 +185,17 @@ class SegmentedBody:
             + bend_cost
         ) * (0.7 + 0.3 * self.growth_scale)
         return dx, dy, movement_cost
+
+    def observable_signature(self) -> tuple[float, float, float, float, float]:
+        """Return externally observable morphological traits (no genotype-only labels)."""
+        app_code = {"none": 0.0, "bristle": 0.33, "fin": 0.67, "limb": 1.0}.get(self.appendage_type, 0.0)
+        return (
+            self.num_segments / 7.0,
+            self.head_specialization,
+            self.trunk_specialization,
+            self.appendage_development,
+            app_code,
+        )
 
     def segment_widths(self) -> list[float]:
         """Return differentiated segment widths (head, trunk, tail) reflecting tagmosis."""

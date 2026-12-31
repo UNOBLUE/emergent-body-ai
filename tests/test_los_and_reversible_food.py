@@ -21,7 +21,7 @@ def test_line_of_sight_occludes_remote_nutrient() -> None:
 
     # Clear line of sight sees nutrient and its cue type (+1.0)
     v_clear = BodySensors.sense_with_remote(body, env, state, g, [], PhysiologyConfig())
-    assert len(v_clear) == 20
+    assert len(v_clear) == 23
     assert v_clear[9] > 0.0
     assert v_clear[16] == 1.0
 

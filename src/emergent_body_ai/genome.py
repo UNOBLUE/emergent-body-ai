@@ -372,9 +372,15 @@ class Genome:
         if mutate_morphology:
             child.body_width = maybe_pert(child.body_width, 0.15, 0.60, 0.04)
             child.predation_trait = maybe_pert(child.predation_trait, 0.0, 1.0, 0.11)
-            # Allow secondary reversion from carnivory/omnivory back toward herbivory
-            if child.predation_trait >= 0.35 and rng.random() < mutation_rate * 0.12:
-                child.predation_trait = _clamp(child.predation_trait - rng.uniform(0.25, 0.55), 0.0, 1.0)
+            # Rare symmetric trophic-shift mutation (allows both emergence and secondary reversion)
+            if rng.random() < mutation_rate * 0.06:
+                delta = rng.uniform(0.20, 0.45)
+                if child.predation_trait >= 0.65:
+                    child.predation_trait = _clamp(child.predation_trait - delta, 0.0, 1.0)
+                elif child.predation_trait <= 0.15:
+                    child.predation_trait = _clamp(child.predation_trait + delta, 0.0, 1.0)
+                else:
+                    child.predation_trait = _clamp(child.predation_trait + rng.choice((-delta, delta)), 0.0, 1.0)
             child.desiccation_resistance = maybe_pert(child.desiccation_resistance, 0.0, 1.0, 0.10)
             child.tail_propulsion_ratio = maybe_pert(child.tail_propulsion_ratio, 0.0, 1.0, 0.08)
             child.limb_articulation = maybe_pert(child.limb_articulation, 0.0, 1.0, 0.08)

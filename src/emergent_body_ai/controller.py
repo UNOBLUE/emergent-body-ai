@@ -77,6 +77,7 @@ class EnvironmentParameters:
             nutrient_regen_rate=base.nutrient_regen_rate,
             dynamic_hazards=base.dynamic_hazards,
             reversible_food_cues=base.reversible_food_cues,
+            continuous_spatial_food_cues=base.continuous_spatial_food_cues,
         )
 
     def to_dict(self) -> dict[str, object]:

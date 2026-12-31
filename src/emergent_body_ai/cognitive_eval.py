@@ -302,6 +302,7 @@ def evaluate_vs_random_brain(
             gravity=0.45,
             desiccation_hazard=0.0025,
             reversible_food_cues=True,
+            continuous_spatial_food_cues=True,
         )
         phys_cfg = PhysiologyConfig(max_age=450, basal_metabolism=0.0020)
         env = Environment2D(config=cfg)
@@ -345,10 +346,10 @@ def evaluate_vs_random_brain(
             state = HomeostaticState(energy=0.60, temperature=0.50, integrity=1.0)
             brain = CTRNN(genome=g)
             adapter = SensoryAdapter(num_channels=g.num_inputs)
+            env.food_season_phase = (idx * 0.7) % (2.0 * math.pi)
             rf = 0.0
             for step_idx in range(steps):
-                if step_idx == steps // 2:
-                    env.flip_food_value_polarity()
+                env.advance_food_season(2.0 * math.pi / 2160.0)
                 if not state.is_alive(phys_cfg):
                     break
                 prev_drive = state.homeostatic_drive(phys_cfg)
@@ -452,6 +453,7 @@ def evaluate_occluded_memory(
                     max_nutrients=0,
                     obstacle_count=0,
                     reversible_food_cues=True,
+            continuous_spatial_food_cues=True,
                 )
             )
             env.nutrients = [NutrientSource(x=tx, y=ty, amount=0.5, cue_type=0)]

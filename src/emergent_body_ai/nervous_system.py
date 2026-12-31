@@ -163,9 +163,12 @@ class CTRNN:
             lam = 0.99
         one_minus_lam = 1.0 - lam
 
-        mod_factor = 1.0 + self.genome.homeostatic_mod_gain * modulator
-        if mod_factor < 0.0:
-            mod_factor = 0.0
+        if modulator >= 0.0:
+            mod_factor = min(3.5, 1.0 + self.genome.homeostatic_mod_gain * modulator)
+        elif modulator >= -0.12:
+            mod_factor = 1.0 + (modulator / 0.12)
+        else:
+            mod_factor = max(-0.5, 0.4 * self.genome.homeostatic_mod_gain * (modulator + 0.12))
         eta = self.genome.learning_rate
         hebb = self.genome.hebbian_coeff
         oja = self.genome.oja_decay
@@ -195,7 +198,7 @@ class CTRNN:
                 abs_w_sum += updated if updated >= 0.0 else -updated
 
         # Mild homeostatic Hebbian-Oja plasticity on sensory->interneuron and interneuron->motor synapses
-        dt_io_mod = dt * (eta * 0.12) * mod_factor
+        dt_io_mod = dt * (eta * 0.18) * mod_factor
         last_in = self._last_inputs
         n_last_in = len(last_in)
         clamped_in = [

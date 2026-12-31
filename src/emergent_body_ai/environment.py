@@ -61,6 +61,7 @@ class EnvironmentConfig:
     nutrient_regen_rate: float = 1.0  # Fraction of max_nutrients spawned per call (1.0 = full refill)
     dynamic_hazards: bool = False
     reversible_food_cues: bool = False
+    continuous_spatial_food_cues: bool = False
 
 
 @dataclass
@@ -72,6 +73,7 @@ class Environment2D:
     obstacles: list[Obstacle] = field(default_factory=list)
     patch_centers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     food_value_polarity: int = 1  # +1: cue 0 rewarding, -1: cue 1 rewarding
+    food_season_phase: float = 0.0  # Continuous traveling bloom wave phase in [0, 2*pi)
     good_foraged_count: int = 0
     bad_foraged_count: int = 0
 
@@ -88,6 +90,36 @@ class Environment2D:
             "terrestrial": (0.68 * w + 0.2, max(0.68 * w + 0.5, w - 1.0), terrestrial_cap),
         }
 
+    def _patch_keys_for_zone(self, z_name: str) -> list[str]:
+        if self.config.reversible_food_cues:
+            return [f"{z_name}_0", f"{z_name}_1"]
+        return [z_name]
+
+    def _sample_separated_center(
+        self,
+        rng: random.Random,
+        band_low: float,
+        band_high: float,
+        y_low: float,
+        y_high: float,
+        avoid_centers: list[tuple[float, float]],
+        min_dist: float = 6.5,
+    ) -> tuple[float, float]:
+        best_pt = (rng.uniform(band_low, band_high), rng.uniform(y_low, y_high))
+        if not avoid_centers:
+            return best_pt
+        min_d2 = min_dist * min_dist
+        best_d2 = -1.0
+        for _ in range(8):
+            cand = (rng.uniform(band_low, band_high), rng.uniform(y_low, y_high))
+            nearest_d2 = min((cand[0] - ax) ** 2 + (cand[1] - ay) ** 2 for ax, ay in avoid_centers)
+            if nearest_d2 >= min_d2:
+                return cand
+            if nearest_d2 > best_d2:
+                best_d2 = nearest_d2
+                best_pt = cand
+        return best_pt
+
     def _ensure_patch_centers(
         self,
         rng: random.Random,
@@ -97,19 +129,23 @@ class Environment2D:
         y_low = min(2.0, h * 0.25)
         y_high = max(y_low + 0.5, h - 2.0)
         for z_name, (x_low, x_high, _) in zone_bounds.items():
-            if z_name in self.patch_centers and self.patch_centers[z_name]:
-                continue
-            num_centers = 3 if z_name == "global" else 2
-            centers: list[tuple[float, float]] = []
-            for idx in range(num_centers):
-                # Spread initial centers across the zone so patches do not collapse onto one point
+            for pkey in self._patch_keys_for_zone(z_name):
+                if pkey in self.patch_centers and self.patch_centers[pkey]:
+                    continue
+                avoid: list[tuple[float, float]] = []
+                if self.config.reversible_food_cues and pkey.endswith("_1"):
+                    avoid = list(self.patch_centers.get(f"{z_name}_0", []))
+                num_centers = 3 if z_name == "global" else 2
+                centers: list[tuple[float, float]] = []
                 span_x = max(0.5, x_high - x_low)
-                band_low = x_low + span_x * (idx / num_centers)
-                band_high = x_low + span_x * ((idx + 1) / num_centers)
-                cx = rng.uniform(band_low, band_high)
-                cy = rng.uniform(y_low, y_high)
-                centers.append((cx, cy))
-            self.patch_centers[z_name] = centers
+                for idx in range(num_centers):
+                    # Spread initial centers across the zone and separate Type A / B stands
+                    band_low = x_low + span_x * (idx / num_centers)
+                    band_high = x_low + span_x * ((idx + 1) / num_centers)
+                    centers.append(
+                        self._sample_separated_center(rng, band_low, band_high, y_low, y_high, avoid)
+                    )
+                self.patch_centers[pkey] = centers
 
     def relocate_nutrient_patches(self, rng: random.Random, fraction: float = 0.5) -> None:
         """Shift a fraction of nutrient patch centers within their respective zone bounds."""
@@ -122,12 +158,17 @@ class Environment2D:
         if frac <= 0.0:
             return
         for z_name, (x_low, x_high, _) in zone_bounds.items():
-            centers = self.patch_centers.get(z_name, [])
-            if not centers:
-                continue
-            num_move = max(1, int(round(len(centers) * frac)))
-            for idx in rng.sample(range(len(centers)), min(num_move, len(centers))):
-                centers[idx] = (rng.uniform(x_low, x_high), rng.uniform(y_low, y_high))
+            for pkey in self._patch_keys_for_zone(z_name):
+                centers = self.patch_centers.get(pkey, [])
+                if not centers:
+                    continue
+                avoid: list[tuple[float, float]] = []
+                if self.config.reversible_food_cues:
+                    cue = 1 if pkey.endswith("_1") else 0
+                    avoid = list(self.patch_centers.get(f"{z_name}_{1 - cue}", []))
+                num_move = max(1, int(round(len(centers) * frac)))
+                for idx in rng.sample(range(len(centers)), min(num_move, len(centers))):
+                    centers[idx] = self._sample_separated_center(rng, x_low, x_high, y_low, y_high, avoid)
 
     def _sample_nutrient_pos(
         self,
@@ -135,13 +176,15 @@ class Environment2D:
         z_name: str,
         x_low: float,
         x_high: float,
+        cue_type: int = 0,
     ) -> tuple[float, float]:
         h = self.config.height
         y_min = 1.0
         y_max = max(1.5, h - 1.0)
         if not self.config.patchy_nutrients:
             return rng.uniform(x_low, x_high), rng.uniform(y_min, y_max)
-        centers = self.patch_centers.get(z_name)
+        pkey = f"{z_name}_{cue_type}" if self.config.reversible_food_cues else z_name
+        centers = self.patch_centers.get(pkey)
         if not centers or rng.random() >= 0.90:
             return rng.uniform(x_low, x_high), rng.uniform(y_min, y_max)
         cx, cy = rng.choice(centers)
@@ -187,13 +230,14 @@ class Environment2D:
         if not self.config.spatial_biomes:
             x_low, x_high, _ = zone_bounds["global"]
             while len(self.nutrients) < target and spawned < budget:
-                nx, ny = self._sample_nutrient_pos(rng, "global", x_low, x_high)
+                ct = rng.randint(0, 1) if self.config.reversible_food_cues else 0
+                nx, ny = self._sample_nutrient_pos(rng, "global", x_low, x_high, cue_type=ct)
                 self.nutrients.append(
                     NutrientSource(
                         x=nx,
                         y=ny,
                         amount=self.config.nutrient_energy,
-                        cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                        cue_type=ct,
                     )
                 )
                 spawned += 1
@@ -212,13 +256,14 @@ class Environment2D:
                 x_low, x_high, z_cap = zone_bounds[z_name]
                 z_amount = self._zone_nutrient_amount(z_name)
                 while counts[z_name] < z_cap and len(self.nutrients) < target and spawned < budget:
-                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
+                    ct = rng.randint(0, 1) if self.config.reversible_food_cues else 0
+                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high, cue_type=ct)
                     self.nutrients.append(
                         NutrientSource(
                             x=nx,
                             y=ny,
                             amount=z_amount,
-                            cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                            cue_type=ct,
                         )
                     )
                     counts[z_name] += 1
@@ -232,13 +277,14 @@ class Environment2D:
                     break
                 x_low, x_high, z_cap = zone_bounds[z_name]
                 if counts[z_name] < z_cap:
-                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
+                    ct = rng.randint(0, 1) if self.config.reversible_food_cues else 0
+                    nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high, cue_type=ct)
                     self.nutrients.append(
                         NutrientSource(
                             x=nx,
                             y=ny,
                             amount=self._zone_nutrient_amount(z_name),
-                            cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                            cue_type=ct,
                         )
                     )
                     counts[z_name] += 1
@@ -417,6 +463,20 @@ class Environment2D:
         self.food_value_polarity = -1 if self.food_value_polarity >= 0 else 1
         return self.food_value_polarity
 
+    def advance_food_season(self, delta_phase: float) -> float:
+        """Advance continuous seasonal bloom wave phase in [0, 2*pi)."""
+        self.food_season_phase = (self.food_season_phase + delta_phase) % (2.0 * math.pi)
+        return self.food_season_phase
+
+    def food_cue_affinity_at(self, x: float, y: float) -> float:
+        """Return local seasonal preference in [-1, 1] (+1: Type A ripe, -1: Type B ripe)."""
+        if not self.config.continuous_spatial_food_cues:
+            return 1.0 if self.food_value_polarity >= 0 else -1.0
+        w = max(1.0, self.config.width)
+        h = max(1.0, self.config.height)
+        spatial_phase = 2.0 * math.pi * (0.85 * (x / w) + 0.35 * (y / h))
+        return math.sin(self.food_season_phase - spatial_phase)
+
     def has_line_of_sight(self, x1: float, y1: float, x2: float, y2: float) -> bool:
         """Return True when no physical obstacle occludes the segment from (x1, y1) to (x2, y2)."""
         if not self.obstacles:
@@ -454,7 +514,18 @@ class Environment2D:
         rewarding_cue = 0 if self.food_value_polarity >= 0 else 1
         for n in self.nutrients:
             if math.hypot(n.x - x, n.y - y) <= max(reach, n.radius):
-                if self.config.reversible_food_cues:
+                if self.config.reversible_food_cues and self.config.continuous_spatial_food_cues:
+                    affinity_a = self.food_cue_affinity_at(n.x, n.y)
+                    cue_match = affinity_a if n.cue_type == 0 else -affinity_a
+                    if cue_match > 0.05:
+                        self.good_foraged_count += 1
+                    elif cue_match < -0.05:
+                        self.bad_foraged_count += 1
+                    if cue_match >= 0.0:
+                        gained += n.amount * (0.06 + 1.14 * (cue_match ** 0.75))
+                    else:
+                        gained += 0.06 * n.amount + (0.06 * n.amount + 0.08) * cue_match
+                elif self.config.reversible_food_cues:
                     if n.cue_type != rewarding_cue:
                         self.bad_foraged_count += 1
                         # Non-rewarding cue delivers minimal calories minus mild toxin cost
