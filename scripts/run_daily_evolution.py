@@ -452,7 +452,7 @@ def run_daily_cycle(
             next_orgs: list[DailyOrganism] = []
             step_drives: list[float] = []
             positions = [
-                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.effective_size)
+                (o.agent_id, o.root_id, o.body.x, o.body.y, o.body.effective_size, o.body.last_speed)
                 for o in organisms
             ]
             seasonal_offset = 0.08 * math.sin(2.0 * math.pi * cp.total_steps / 240.0)
@@ -466,8 +466,8 @@ def run_daily_cycle(
 
                 ox, oy = org.body.x, org.body.y
                 neighbors = [
-                    (nx, ny, nsize)
-                    for nid, _, nx, ny, nsize in positions
+                    (nx, ny, nsize, nspeed)
+                    for nid, _, nx, ny, nsize, nspeed in positions
                     if nid != org.agent_id and abs(nx - ox) <= 18.0 and abs(ny - oy) <= 18.0
                 ]
                 kin_nearby = any(
@@ -475,7 +475,7 @@ def run_daily_cycle(
                     and abs(nx - ox) <= 2.0
                     and abs(ny - oy) <= 2.0
                     and math.hypot(nx - ox, ny - oy) <= 2.0
-                    for nid, rid, nx, ny, _ in positions
+                    for nid, rid, nx, ny, _, _ in positions
                     if nid != org.agent_id
                 )
                 org.body.apply_growth(org.state.maturity(phys_cfg))

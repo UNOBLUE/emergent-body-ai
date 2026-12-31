@@ -104,7 +104,8 @@ class SegmentedBody:
         stroke_l = abs(app_l - self.prev_app_l)
         stroke_r = abs(app_r - self.prev_app_r)
         alt_bonus = abs((app_l - app_r) - (self.prev_app_l - self.prev_app_r))
-        fatigue_delta = 0.12 * max(0.0, hold - 0.15) - 0.18 * (1.0 - hold)
+        rec_rate = 0.24 if hold < 0.20 else 0.18
+        fatigue_delta = 0.12 * max(0.0, hold - 0.15) - rec_rate * (1.0 - hold)
         self.app_fatigue = min(1.0, max(0.0, self.app_fatigue + fatigue_delta))
         static_eff = max(0.20, 1.0 - 0.80 * self.app_fatigue)
         app_thrust = 0.35 * hold * static_eff + 1.15 * 0.5 * (stroke_l + stroke_r) + 0.55 * alt_bonus

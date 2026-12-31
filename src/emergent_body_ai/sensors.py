@@ -94,7 +94,8 @@ class BodySensors:
 
         cos_h = math.cos(body.heading)
         sin_h = math.sin(body.heading)
-        for ox, oy, osize in neighbors:
+        for nb in neighbors:
+            ox, oy, osize = nb[0], nb[1], nb[2]
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
@@ -190,17 +191,22 @@ class BodySensors:
         rem_threat = 0.0
         best_ag_d2 = vr2
         pred_bias = -0.35 if genome.predation_trait >= 0.35 else 0.15
-        for ox, oy, osize in neighbors:
+        for nb in neighbors:
+            ox, oy, osize = nb[0], nb[1], nb[2]
+            ospeed = nb[3] if len(nb) >= 4 else 1.0
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
-            if 1e-9 < d2 < best_ag_d2:
+            # Motion-coupled detectability: stationary targets are harder to spot at long range
+            vis_scale = 0.55 + 0.45 * min(1.0, max(0.0, ospeed) / 0.8)
+            ag_vr = eff_vision_range * vis_scale
+            if 1e-9 < d2 < best_ag_d2 and d2 <= ag_vr * ag_vr:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
                 if fwd > agent_fwd_min and env.has_line_of_sight(body.x, body.y, ox, oy):
                     best_ag_d2 = d2
-                    prox = max(0.0, 1.0 - dist / eff_vision_range)
+                    prox = max(0.0, 1.0 - dist / ag_vr)
                     lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
                     valence = max(-1.0, min(1.0, (osize - self_size) * 0.6 + pred_bias))
                     # Threat (>0) on left (+lat) -> +val (steer right/away)
