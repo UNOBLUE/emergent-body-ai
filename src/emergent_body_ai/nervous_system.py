@@ -136,62 +136,117 @@ class CTRNN:
         self._last_mean_firing = sum(out_acts) / max(1, n)
         return out_acts
 
-    def apply_plasticity(self, modulator: float = 0.0, dt: float = 0.1) -> float:
+    def apply_plasticity(
+        self,
+        modulator: float = 0.0,
+        dt: float = 0.1,
+        return_magnitude: bool = True,
+    ) -> float:
         """Update lifetime synaptic weights using modulated Hebbian-Oja plasticity.
 
-        Returns the mean absolute weight shift from the inherited genome weights.
+        Returns the mean absolute weight shift from the inherited genome weights
+        (or 0.0 when return_magnitude is False to avoid unused per-tick overhead).
         """
         if not self.genome.plasticity_enabled or self.genome.learning_rate <= 0.0:
             return 0.0
 
         n = self.genome.num_neurons
-        activations = [
-            _sigmoid(self.states[i] + self.genome.biases[i])
-            for i in range(n)
-        ]
-        lam = min(0.99, max(0.5, self.genome.memory_decay))
-        mod_factor = max(0.0, 1.0 + self.genome.homeostatic_mod_gain * modulator)
+        states = self.states
+        biases = self.genome.biases
+        activations = [_sigmoid(states[i] + biases[i]) for i in range(n)]
+        centered = [a - 0.5 for a in activations]
+
+        lam = self.genome.memory_decay
+        if lam < 0.5:
+            lam = 0.5
+        elif lam > 0.99:
+            lam = 0.99
+        one_minus_lam = 1.0 - lam
+
+        mod_factor = 1.0 + self.genome.homeostatic_mod_gain * modulator
+        if mod_factor < 0.0:
+            mod_factor = 0.0
         eta = self.genome.learning_rate
         hebb = self.genome.hebbian_coeff
         oja = self.genome.oja_decay
+        dt_eta_mod = dt * eta * mod_factor
+
+        pw = self.plastic_weights
+        gw = self.genome.weights
+        et = self.eligibility_traces
+        abs_w_sum = 0.0
 
         for i in range(n):
-            post = activations[i] - 0.5
+            post = centered[i]
+            oja_post2 = oja * post * post
+            pw_row = pw[i]
+            gw_row = gw[i]
+            et_row = et[i]
             for j in range(n):
-                pre = activations[j] - 0.5
-                trace = lam * self.eligibility_traces[i][j] + (1.0 - lam) * (post * pre)
-                self.eligibility_traces[i][j] = trace
-
-                learned_delta = self.plastic_weights[i][j] - self.genome.weights[i][j]
-                dw = dt * eta * mod_factor * (hebb * trace - oja * (post * post) * learned_delta)
-                updated = self.plastic_weights[i][j] + dw
-                self.plastic_weights[i][j] = min(5.0, max(-5.0, updated))
+                trace = lam * et_row[j] + one_minus_lam * (post * centered[j])
+                et_row[j] = trace
+                w_val = pw_row[j]
+                updated = w_val + dt_eta_mod * (hebb * trace - oja_post2 * (w_val - gw_row[j]))
+                if updated > 5.0:
+                    updated = 5.0
+                elif updated < -5.0:
+                    updated = -5.0
+                pw_row[j] = updated
+                abs_w_sum += updated if updated >= 0.0 else -updated
 
         # Mild homeostatic Hebbian-Oja plasticity on sensory->interneuron and interneuron->motor synapses
-        io_eta = eta * 0.12
+        dt_io_mod = dt * (eta * 0.12) * mod_factor
+        last_in = self._last_inputs
+        n_last_in = len(last_in)
+        clamped_in = [
+            2.0 if v > 2.0 else (-2.0 if v < -2.0 else v)
+            for v in last_in
+        ]
+        p_in = self.plastic_input_weights
+        g_in = self.genome.input_weights
         for i in range(n):
-            post = activations[i] - 0.5
-            in_row = self.plastic_input_weights[i]
-            g_in_row = self.genome.input_weights[i]
-            for k in range(min(len(in_row), len(self._last_inputs))):
-                pre_in = max(-2.0, min(2.0, self._last_inputs[k]))
-                learned_in = in_row[k] - g_in_row[k]
-                dw_in = dt * io_eta * mod_factor * (hebb * post * pre_in - oja * (post * post) * learned_in)
-                in_row[k] = min(4.0, max(-4.0, in_row[k] + dw_in))
+            post = centered[i]
+            oja_post2 = oja * post * post
+            hebb_post = hebb * post
+            in_row = p_in[i]
+            g_in_row = g_in[i]
+            limit_k = len(in_row) if len(in_row) < n_last_in else n_last_in
+            for k in range(limit_k):
+                val = in_row[k]
+                updated_in = val + dt_io_mod * (hebb_post * clamped_in[k] - oja_post2 * (val - g_in_row[k]))
+                if updated_in > 4.0:
+                    updated_in = 4.0
+                elif updated_in < -4.0:
+                    updated_in = -4.0
+                in_row[k] = updated_in
 
-        for m_idx in range(len(self.plastic_output_weights)):
-            out_row = self.plastic_output_weights[m_idx]
-            g_out_row = self.genome.output_weights[m_idx]
-            m_act = _sigmoid(sum(out_row[j] * activations[j] for j in range(min(n, len(out_row)))))
-            post_m = m_act - 0.5
-            for j in range(min(n, len(out_row))):
-                pre_j = activations[j] - 0.5
-                learned_out = out_row[j] - g_out_row[j]
-                dw_out = dt * io_eta * mod_factor * (hebb * post_m * pre_j - oja * (post_m * post_m) * learned_out)
-                out_row[j] = min(4.0, max(-4.0, out_row[j] + dw_out))
+        p_out = self.plastic_output_weights
+        g_out = self.genome.output_weights
+        for m_idx in range(len(p_out)):
+            out_row = p_out[m_idx]
+            g_out_row = g_out[m_idx]
+            limit_j = n if n < len(out_row) else len(out_row)
+            dot = 0.0
+            for j in range(limit_j):
+                dot += out_row[j] * activations[j]
+            post_m = _sigmoid(dot) - 0.5
+            oja_pm2 = oja * post_m * post_m
+            hebb_pm = hebb * post_m
+            for j in range(limit_j):
+                val = out_row[j]
+                updated_out = val + dt_io_mod * (hebb_pm * centered[j] - oja_pm2 * (val - g_out_row[j]))
+                if updated_out > 4.0:
+                    updated_out = 4.0
+                elif updated_out < -4.0:
+                    updated_out = -4.0
+                out_row[j] = updated_out
 
-        self._synapse_density = self._compute_synapse_density()
-        return self.plasticity_magnitude()
+        if n > 0:
+            dens = (abs_w_sum / (n * n)) / 1.5
+            self._synapse_density = 2.0 if dens > 2.0 else dens
+        else:
+            self._synapse_density = 0.0
+        return self.plasticity_magnitude() if return_magnitude else 0.0
 
     def plasticity_magnitude(self) -> float:
         """Return mean absolute weight deviation from inherited genome weights."""

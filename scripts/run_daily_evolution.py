@@ -445,7 +445,7 @@ def run_daily_cycle(
                 )
             if local_step > 0 and local_step % 30 == 0:
                 env.relocate_nutrient_patches(rng, fraction=0.35)
-            if local_step > 0 and local_step % 120 == 0:
+            if local_step > 0 and local_step % 360 == 0:
                 env.flip_food_value_polarity()
             env.spawn_nutrients(rng)
             env.spawn_obstacles(rng)
@@ -601,7 +601,11 @@ def run_daily_cycle(
                 step_drives.append(drive)
                 epoch_drives.append(drive)
 
-                org.brain.apply_plasticity(modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm, dt=0.1)
+                org.brain.apply_plasticity(
+                    modulator=(prev_drive - drive) * 5.0 + gained * 2.0 + 0.5 * cm,
+                    dt=0.1,
+                    return_magnitude=False,
+                )
                 if org.state.is_alive(step_cfg):
                     archive.update(
                         genome=org.genome,
