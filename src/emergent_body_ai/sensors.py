@@ -118,12 +118,14 @@ class BodySensors:
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 16-dimensional sensory vector adding remote vision and proprioception cues.
+        """Return 17-dimensional sensory vector adding occluded remote vision, proprioception, and food cue type.
 
         Adds 4 remote channels:
         [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_lateral_threat, remote_obstacle_ahead]
-        and 3 proprioceptive channels:
+        3 proprioceptive channels:
         [mean_bend_norm, speed_norm, appendage_fatigue]
+        and 1 nutrient cue-type channel:
+        [remote_nutrient_cue_type] (+1 for Type A, -1 for Type B, 0 if none visible)
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -157,9 +159,10 @@ class BodySensors:
         elif wall_prox > 0.0:
             base[5] = wall_prox * _signed_lateral_factor(-wx * sin_h + wy * cos_h) * genome.contact_sensitivity
 
-        # 1-2: Nearest visible nutrient in forward/lateral egocentric frame
+        # 1-2: Nearest unoccluded visible nutrient in forward/lateral egocentric frame
         rem_nut_fwd = 0.0
         rem_nut_lat = 0.0
+        rem_nut_cue = 0.0
         best_nut_d2 = vr2
         for n in env.nutrients:
             dx = n.x - body.x
@@ -169,11 +172,12 @@ class BodySensors:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
-                if fwd > nut_fwd_min:
+                if fwd > nut_fwd_min and env.has_line_of_sight(body.x, body.y, n.x, n.y):
                     best_nut_d2 = d2
                     prox = max(0.0, 1.0 - dist / eff_vision_range)
                     rem_nut_fwd = fwd * prox * genome.chemotaxis_sensitivity
                     rem_nut_lat = (-ux * sin_h + uy * cos_h) * prox * genome.chemotaxis_sensitivity
+                    rem_nut_cue = 1.0 if n.cue_type == 0 else -1.0
 
         # 3: Remote agent signed lateral threat/prey steering cue in extended range
         self_size = body.effective_size
@@ -188,7 +192,7 @@ class BodySensors:
                 dist = math.sqrt(d2)
                 ux, uy = dx / dist, dy / dist
                 fwd = ux * cos_h + uy * sin_h
-                if fwd > agent_fwd_min:
+                if fwd > agent_fwd_min and env.has_line_of_sight(body.x, body.y, ox, oy):
                     best_ag_d2 = d2
                     prox = max(0.0, 1.0 - dist / eff_vision_range)
                     lat = -ux * sin_h + uy * cos_h  # +1 left, -1 right
@@ -223,7 +227,7 @@ class BodySensors:
         speed_norm = max(0.0, min(1.0, body.last_speed / 2.5))
         app_fatigue = max(0.0, min(1.0, body.app_fatigue))
 
-        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs, mean_bend_norm, speed_norm, app_fatigue]
+        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs, mean_bend_norm, speed_norm, app_fatigue, rem_nut_cue]
 
 
 @dataclass

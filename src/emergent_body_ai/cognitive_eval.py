@@ -301,6 +301,7 @@ def evaluate_vs_random_brain(
             ground_friction=0.5,
             gravity=0.45,
             desiccation_hazard=0.0025,
+            reversible_food_cues=True,
         )
         phys_cfg = PhysiologyConfig(max_age=450, basal_metabolism=0.0020)
         env = Environment2D(config=cfg)
@@ -345,7 +346,9 @@ def evaluate_vs_random_brain(
             brain = CTRNN(genome=g)
             adapter = SensoryAdapter(num_channels=g.num_inputs)
             rf = 0.0
-            for _ in range(steps):
+            for step_idx in range(steps):
+                if step_idx == steps // 2:
+                    env.flip_food_value_polarity()
                 if not state.is_alive(phys_cfg):
                     break
                 prev_drive = state.homeostatic_drive(phys_cfg)
@@ -381,8 +384,8 @@ def evaluate_vs_random_brain(
                 hz = local_des * (1.0 - 0.85 * g.desiccation_resistance) + 0.045 * oi + 0.025 * wi
                 state.apply_environmental_effects(ambient_temp=amb, hazard=hz, config=phys_cfg)
                 gained = env.forage(body.x, body.y, reach=1.3)
+                total_gained += gained
                 if gained > 0.0:
-                    total_gained += gained
                     state.consume_nutrient(gained, config=phys_cfg)
                 rf = 0.85 * rf + gained
                 drive = state.homeostatic_drive(phys_cfg)
