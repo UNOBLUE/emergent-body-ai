@@ -594,6 +594,8 @@ def run_daily_cycle(
                 org.recent_forage = 0.85 * org.recent_forage + gained
                 if gained > 0.0:
                     org.state.consume_nutrient(gained, config=step_cfg)
+                elif gained < 0.0:
+                    org.state.energy = max(0.0, org.state.energy + gained)
 
                 drive = org.state.homeostatic_drive(step_cfg)
                 step_drives.append(drive)
@@ -1008,6 +1010,7 @@ def run_daily_cycle(
         "steering_toward": steering_toward,
         "steering_toward_chem": steering_toward_chem,
         "steering_toward_vision": steering_toward_vision,
+        "good_food_ratio": env.good_food_ratio(),
         **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
@@ -1152,7 +1155,9 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **vs ランダム脳 採餌差 (ΔForage)** | {_delta_str(s, prev, 'null_delta_forage', 4)} |\n"
         f"| **vs ランダム脳 生存率差 (ΔSurvival)** | {_delta_str(s, prev, 'null_delta_survival', 4)} |\n"
         f"| **ゼロ近傍結合率 (Sparsity)** | {_delta_str(s, prev, 'brain_sparsity', 4)} |\n"
-        f"| **平均結合強度 (|w_ij|)** | {_delta_str(s, prev, 'brain_mean_abs_w', 4)} |\n\n"
+        f"| **平均結合強度 (|w_ij|)** | {_delta_str(s, prev, 'brain_mean_abs_w', 4)} |\n"
+        f"| **当たり餌選別率 (Good Food Ratio)** | {_delta_str(s, prev, 'good_food_ratio', 4)} |\n"
+        f"| **遮蔽後保持優位性 (Occluded Memory)** | {_delta_str(s, prev, 'occluded_memory_advantage', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"
