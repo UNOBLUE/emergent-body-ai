@@ -62,6 +62,7 @@ class EnvironmentConfig:
     dynamic_hazards: bool = False
     reversible_food_cues: bool = False
     continuous_spatial_food_cues: bool = False
+    current_strength: float = 0.0
 
 
 @dataclass
@@ -386,6 +387,22 @@ class Environment2D:
         mid_x = self.config.width / 2.0
         temp = self.config.base_temp + seasonal_offset + (x - mid_x) * self.config.temp_gradient_x
         return min(1.0, max(0.0, temp))
+
+    def flow_at(self, x: float, y: float, step: int) -> tuple[float, float]:
+        """Return smooth drifting fluid current (fx, fy) varying across space and time."""
+        strength = self.config.current_strength
+        if strength <= 0.0:
+            return 0.0, 0.0
+        zone = self.zone_at(x, y)
+        if zone == "terrestrial":
+            return 0.0, 0.0
+        zone_scale = 0.4 if zone == "shallows" else 1.0
+        w = max(1.0, self.config.width)
+        h = max(1.0, self.config.height)
+        phase = 2.0 * math.pi * step / 360.0
+        fx = strength * zone_scale * math.sin(2.0 * math.pi * (y / h) + phase)
+        fy = strength * zone_scale * math.cos(2.0 * math.pi * (x / w) - phase * 0.7)
+        return fx, fy
 
     def temporal_hazard_at(self, x: float, y: float, step: int) -> float:
         """Return time-varying spatial hazard (moving stress plume + tidal rhythm) when enabled."""

@@ -82,7 +82,7 @@ def test_social_physics_closing_speed_crowd_and_similarity() -> None:
     v_recede = BodySensors.sense_with_remote(
         body, env, state, g, [(28.0, 25.0, 1.5, 1.0, 1.0, 0.0, diff_sig)], PhysiologyConfig(), vision_range=18.0
     )
-    assert len(v_approach) == 23
+    assert len(v_approach) == 25
     assert v_approach[20] > 0.0
     assert v_recede[20] < 0.0
     assert v_approach[22] > 0.0
@@ -360,3 +360,58 @@ def test_prey_digestibility_favors_herbivores_while_allowing_apex_predators() ->
     prey_c2 = HomeostaticState(energy=0.70, integrity=1.0)
     gain_apex = resolve_predation(2.8, 0.95, p_apex, 1.2, 0.1, prey_c2, prey_trait=0.9)
     assert gain_apex > gain_from_carn
+
+
+def test_null_benchmark_reports_net_energy_and_good_food_delta() -> None:
+    from emergent_body_ai.cognitive_eval import evaluate_cognitive_suite, evaluate_vs_random_brain
+
+    rng = random.Random(31)
+    genomes = [Genome.random(rng, num_segments=4, num_neurons=10, num_inputs=25) for _ in range(4)]
+    res = evaluate_vs_random_brain(genomes, seed=42, sample_limit=4, steps=40)
+    assert "null_delta_net_energy" in res
+    assert "null_delta_good_food" in res
+    assert math.isfinite(res["null_delta_net_energy"])
+    assert -1.0 <= res["null_delta_good_food"] <= 1.0
+
+    suite = evaluate_cognitive_suite(genomes, seed=42)
+    assert "null_delta_net_energy" in suite
+    assert "null_delta_good_food" in suite
+
+
+def test_ambient_signal_perception_and_drifting_current() -> None:
+    from emergent_body_ai.controller import EnvironmentParameters
+
+    cfg = EnvironmentConfig(
+        width=80.0,
+        height=50.0,
+        max_nutrients=0,
+        obstacle_count=0,
+        spatial_biomes=True,
+        current_strength=0.20,
+    )
+    env = Environment2D(config=cfg)
+    assert EnvironmentParameters().apply_to_config(cfg).current_strength == 0.20
+    # Non-zero current in marine, zero on dry land
+    fx_m, fy_m = env.flow_at(10.0, 20.0, step=0)
+    assert math.hypot(fx_m, fy_m) > 0.0
+    assert env.flow_at(70.0, 20.0, step=0) == (0.0, 0.0)
+
+    body = SegmentedBody(x=20.0, y=25.0, heading=0.0, num_segments=4)
+    state = HomeostaticState(energy=0.6, temperature=0.5, integrity=1.0)
+    g = Genome.random(random.Random(17), num_segments=4, num_neurons=8, num_inputs=25)
+    sig = body.observable_signature()
+
+    # Emitter directly behind-left (-x, +y) with signal=0.9 should be heard omnidirectionally
+    v_hear = BodySensors.sense_with_remote(
+        body, env, state, g, [(15.0, 30.0, 1.5, 0.5, 0.0, 0.0, sig, 0.9)], PhysiologyConfig()
+    )
+    assert v_hear[23] > 0.0
+    assert v_hear[24] > 0.0
+
+    # Obstacle occludes the signal
+    env.obstacles.append(Obstacle(x=17.5, y=27.5, radius=1.2))
+    v_block = BodySensors.sense_with_remote(
+        body, env, state, g, [(15.0, 30.0, 1.5, 0.5, 0.0, 0.0, sig, 0.9)], PhysiologyConfig()
+    )
+    assert v_block[23] == 0.0
+    assert v_block[24] == 0.0

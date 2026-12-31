@@ -119,7 +119,7 @@ class BodySensors:
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 23-dimensional sensory vector adding occluded remote vision, proprioception, cue type, dual odor, and social physics.
+        """Return 25-dimensional sensory vector adding occluded remote vision, proprioception, cue type, dual odor, social physics, and ambient signal cues.
 
         When env.config.reversible_food_cues is True, channels 0-2 encode Type A odor
         [intensity, lateral, forward] and channels 17-19 encode Type B odor
@@ -133,8 +133,10 @@ class BodySensors:
         [remote_nutrient_cue_type] (+1 for Type A, -1 for Type B, 0 if none visible)
         3 Type B odor channels:
         [chem_b_intensity, chem_b_lateral, chem_b_forward]
-        and 3 physical social channels (ch 20-22):
+        3 physical social channels (ch 20-22):
         [remote_agent_closing_speed, local_crowd_density, remote_agent_morph_similarity]
+        and 2 meaning-agnostic ambient physical signal channels (ch 23-24):
+        [remote_signal_intensity, remote_signal_lateral]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -195,6 +197,9 @@ class BodySensors:
         rem_threat = 0.0
         rem_closing = 0.0
         rem_sim = 0.0
+        rem_sig_int = 0.0
+        rem_sig_lat = 0.0
+        best_sig_att = 0.0
         nearby_visible_count = 0
         best_ag_d2 = vr2
         pred_bias = -0.35 if genome.predation_trait >= 0.35 else 0.15
@@ -204,9 +209,19 @@ class BodySensors:
             ovx = nb[4] if len(nb) >= 6 else 0.0
             ovy = nb[5] if len(nb) >= 6 else 0.0
             osig = nb[6] if len(nb) >= 7 else None
+            osignal = nb[7] if len(nb) >= 8 else 0.0
             dx = ox - body.x
             dy = oy - body.y
             d2 = dx * dx + dy * dy
+            # Omnidirectional meaning-agnostic physical signal perception (occluded by obstacles)
+            if osignal > 0.05 and 1e-9 < d2 <= vr2:
+                sig_dist = math.sqrt(d2)
+                att = osignal / (1.0 + 0.15 * sig_dist)
+                if att > best_sig_att and env.has_line_of_sight(body.x, body.y, ox, oy):
+                    best_sig_att = att
+                    rem_sig_int = min(1.0, att)
+                    sux, suy = dx / sig_dist, dy / sig_dist
+                    rem_sig_lat = -sux * sin_h + suy * cos_h
             # Motion-coupled detectability: stationary targets are harder to spot at long range
             vis_scale = 0.55 + 0.45 * min(1.0, max(0.0, ospeed) / 0.8)
             ag_vr = eff_vision_range * vis_scale
@@ -294,6 +309,8 @@ class BodySensors:
             rem_closing,
             local_crowd_density,
             rem_sim,
+            rem_sig_int,
+            rem_sig_lat,
         ]
 
 

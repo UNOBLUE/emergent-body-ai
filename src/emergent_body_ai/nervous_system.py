@@ -333,3 +333,9 @@ class CTRNN:
             r_val = _sigmoid(sum(r_row[j] * activations[j] for j in range(min(n, len(r_row)))))
             return l_val, r_val
         return activations[0], activations[-1]
+
+    def signal_output(self) -> float:
+        """Continuous meaning-agnostic physical emission signal (e.g. pulse/bioluminescence) in [0, 1]."""
+        if self.genome.num_neurons == 0 or not self.states:
+            return 0.0
+        return _sigmoid(self.states[-1] + self.genome.biases[-1])

@@ -285,7 +285,7 @@ def evaluate_vs_random_brain(
     stride = max(1, len(genomes) // sample_limit)
     sample = list(genomes[::stride][:sample_limit])
 
-    def _run_group(is_random: bool) -> tuple[float, float]:
+    def _run_group(is_random: bool) -> tuple[float, float, float, float]:
         env_rng = random.Random(seed + 505)
         cfg = EnvironmentConfig(
             width=80.0,
@@ -303,6 +303,7 @@ def evaluate_vs_random_brain(
             desiccation_hazard=0.0025,
             reversible_food_cues=True,
             continuous_spatial_food_cues=True,
+            current_strength=0.18,
         )
         phys_cfg = PhysiologyConfig(max_age=450, basal_metabolism=0.0020)
         env = Environment2D(config=cfg)
@@ -310,6 +311,7 @@ def evaluate_vs_random_brain(
         env.spawn_obstacles(env_rng)
 
         total_gained = 0.0
+        total_cost = 0.0
         alive = 0
         for idx, orig_g in enumerate(sample):
             arng = random.Random((seed + 909) * 100 + idx)
@@ -371,14 +373,21 @@ def evaluate_vs_random_brain(
                     dt=0.1,
                     appendage_drive=app_drive,
                 )
+                fx, fy = env.flow_at(body.x, body.y, step_idx)
+                body.x += fx * 0.1
+                body.y += fy * 0.1
                 body.x, body.y, body.heading, wi = env.resolve_wall_collision(
                     body.x, body.y, body.heading, margin=body.effective_body_width
                 )
                 body.x, body.y, body.heading, oi = env.resolve_obstacle_collision_with_heading(
                     body.x, body.y, body.heading, body_radius=body.effective_body_width
                 )
+                sig_out = brain.signal_output()
+                step_sig_cost = 0.00015 * sig_out * sig_out
+                step_move_cost = mc + 0.006 * oi + 0.003 * wi + brain.dynamic_energy_cost() + step_sig_cost
+                total_cost += step_move_cost + phys_cfg.basal_metabolism * g.metabolic_cost_multiplier()
                 state.step_metabolism(
-                    movement_cost=mc + 0.006 * oi + 0.003 * wi + brain.dynamic_energy_cost(),
+                    movement_cost=step_move_cost,
                     config=phys_cfg,
                 )
                 amb = env.temperature_at(body.x, body.y)
@@ -401,13 +410,15 @@ def evaluate_vs_random_brain(
             if state.is_alive(phys_cfg):
                 alive += 1
         n = max(1, len(sample))
-        return total_gained / n, alive / n
+        return total_gained / n, alive / n, (total_gained - total_cost) / n, env.good_food_ratio()
 
-    evo_forage, evo_surv = _run_group(is_random=False)
-    rnd_forage, rnd_surv = _run_group(is_random=True)
+    evo_forage, evo_surv, evo_net_e, evo_good = _run_group(is_random=False)
+    rnd_forage, rnd_surv, rnd_net_e, rnd_good = _run_group(is_random=True)
     return {
         "null_delta_forage": round(evo_forage - rnd_forage, 4),
         "null_delta_survival": round(evo_surv - rnd_surv, 4),
+        "null_delta_net_energy": round(evo_net_e - rnd_net_e, 4),
+        "null_delta_good_food": round(evo_good - rnd_good, 4),
     }
 
 
@@ -517,6 +528,8 @@ def evaluate_cognitive_suite(genomes: Sequence[Genome], seed: int = 42) -> dict[
     null_cmp = {
         "null_delta_forage": round(sum(r["null_delta_forage"] for r in null_runs) / len(null_runs), 4),
         "null_delta_survival": round(sum(r["null_delta_survival"] for r in null_runs) / len(null_runs), 4),
+        "null_delta_net_energy": round(sum(r["null_delta_net_energy"] for r in null_runs) / len(null_runs), 4),
+        "null_delta_good_food": round(sum(r["null_delta_good_food"] for r in null_runs) / len(null_runs), 4),
     }
     brain_stats = {
         "brain_sparsity": compute_brain_sparsity(genomes),

@@ -298,6 +298,7 @@ def run_daily_cycle(
             dynamic_hazards=True,
             reversible_food_cues=True,
             continuous_spatial_food_cues=True,
+            current_strength=0.18,
         )
     )
     phys_cfg = PhysiologyConfig(
@@ -368,13 +369,13 @@ def run_daily_cycle(
         for s in cp.organisms:
             g = s.genome
             baseline = list(s.sensory_baseline) if s.sensory_baseline else []
-            if g.num_inputs < 23:
-                add_n = 23 - g.num_inputs
+            if g.num_inputs < 25:
+                add_n = 25 - g.num_inputs
                 g.input_weights = [
                     list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                     for row in g.input_weights
                 ]
-                g.num_inputs = 23
+                g.num_inputs = 25
                 if baseline:
                     baseline = baseline + [0.0] * add_n
             organisms.append(
@@ -395,7 +396,7 @@ def run_daily_cycle(
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=23, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=25, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
@@ -484,6 +485,7 @@ def run_daily_cycle(
                     o.body.last_vx,
                     o.body.last_vy,
                     o.body.observable_signature(),
+                    o.brain.signal_output(),
                 )
                 for o in organisms
             ]
@@ -498,8 +500,8 @@ def run_daily_cycle(
 
                 ox, oy = org.body.x, org.body.y
                 neighbors = [
-                    (nx, ny, nsize, nspeed, nvx, nvy, nsig)
-                    for nid, _, nx, ny, nsize, nspeed, nvx, nvy, nsig in positions
+                    (nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal)
+                    for nid, _, nx, ny, nsize, nspeed, nvx, nvy, nsig, nsignal in positions
                     if nid != org.agent_id and abs(nx - ox) <= 18.0 and abs(ny - oy) <= 18.0
                 ]
                 kin_nearby = any(
@@ -507,7 +509,7 @@ def run_daily_cycle(
                     and abs(nx - ox) <= 2.0
                     and abs(ny - oy) <= 2.0
                     and math.hypot(nx - ox, ny - oy) <= 2.0
-                    for nid, rid, nx, ny, _, _, _, _, _ in positions
+                    for nid, rid, nx, ny, _, _, _, _, _, _ in positions
                     if nid != org.agent_id
                 )
                 org.body.apply_growth(org.state.maturity(phys_cfg))
@@ -531,6 +533,9 @@ def run_daily_cycle(
                     dt=0.1,
                     appendage_drive=app_drive,
                 )
+                fx, fy = env.flow_at(org.body.x, org.body.y, cp.total_steps)
+                org.body.x += fx * 0.1
+                org.body.y += fy * 0.1
                 org.body.x, org.body.y, org.body.heading, wall_impact = env.resolve_wall_collision(
                     org.body.x,
                     org.body.y,
@@ -601,8 +606,10 @@ def run_daily_cycle(
                 )
                 collision_energy_cost = 0.006 * obs_impact + 0.003 * wall_impact
                 brain_energy_cost = org.brain.dynamic_energy_cost()
+                sig_out = org.brain.signal_output()
+                signal_emission_cost = 0.00015 * sig_out * sig_out
                 org.state.step_metabolism(
-                    movement_cost=movement_cost + collision_energy_cost + brain_energy_cost,
+                    movement_cost=movement_cost + collision_energy_cost + brain_energy_cost + signal_emission_cost,
                     config=step_cfg,
                 )
                 ambient = env.temperature_at(org.body.x, org.body.y, seasonal_offset=seasonal_offset)
@@ -823,13 +830,13 @@ def run_daily_cycle(
                     mean_n = sum(o.genome.num_neurons for o in organisms) / len(organisms)
                     migrant = archive.sample_predator_genome(rng, min_neurons=int(mean_n * 0.6))
                     if migrant is not None:
-                        if migrant.num_inputs < 23:
-                            add_n = 23 - migrant.num_inputs
+                        if migrant.num_inputs < 25:
+                            add_n = 25 - migrant.num_inputs
                             migrant.input_weights = [
                                 list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                                 for row in migrant.input_weights
                             ]
-                            migrant.num_inputs = 23
+                            migrant.num_inputs = 25
                         migrant = migrant.mutate(
                             rng,
                             mutation_rate=0.12,
@@ -1286,6 +1293,8 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **化学勾配操舵 (Steering Chem)** | {_delta_str(s, prev, 'steering_toward_chem', 4)} |\n"
         f"| **遠距離視覚操舵 (Steering Vision)** | {_delta_str(s, prev, 'steering_toward_vision', 4)} |\n"
         f"| **vs ランダム脳 採餌差 (ΔForage)** | {_delta_str(s, prev, 'null_delta_forage', 4)} |\n"
+        f"| **vs ランダム脳 純エネルギー収支差 (ΔNetEnergy)** | {_delta_str(s, prev, 'null_delta_net_energy', 4)} |\n"
+        f"| **vs ランダム脳 当たり餌選別差 (ΔGoodFood)** | {_delta_str(s, prev, 'null_delta_good_food', 4)} |\n"
         f"| **vs ランダム脳 生存率差 (ΔSurvival)** | {_delta_str(s, prev, 'null_delta_survival', 4)} |\n"
         f"| **ゼロ近傍結合率 (Sparsity)** | {_delta_str(s, prev, 'brain_sparsity', 4)} |\n"
         f"| **平均結合強度 (|w_ij|)** | {_delta_str(s, prev, 'brain_mean_abs_w', 4)} |\n"

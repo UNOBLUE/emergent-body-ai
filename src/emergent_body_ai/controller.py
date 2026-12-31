@@ -78,6 +78,7 @@ class EnvironmentParameters:
             dynamic_hazards=base.dynamic_hazards,
             reversible_food_cues=base.reversible_food_cues,
             continuous_spatial_food_cues=base.continuous_spatial_food_cues,
+            current_strength=base.current_strength,
         )
 
     def to_dict(self) -> dict[str, object]:
