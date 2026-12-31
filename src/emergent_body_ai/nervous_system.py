@@ -339,3 +339,9 @@ class CTRNN:
         if self.genome.num_neurons == 0 or not self.states:
             return 0.0
         return _sigmoid(self.states[-1] + self.genome.biases[-1])
+
+    def signal_quality(self) -> float:
+        """Continuous meaning-agnostic signal attribute (e.g. pitch / color hue) in [-1, 1]."""
+        if self.genome.num_neurons < 2 or len(self.states) < 2:
+            return 0.0
+        return _sigmoid(self.states[-2] + self.genome.biases[-2]) * 2.0 - 1.0
