@@ -230,7 +230,7 @@ def test_continuous_spatial_food_cues_coexist_across_space_and_glide_smoothly() 
     ge0 = env.forage(ex, ey)
     env.nutrients = [NutrientSource(x=ex, y=ey, amount=0.5, cue_type=1)]
     ge1 = env.forage(ex, ey)
-    assert abs(ge0) < 0.10 and abs(ge1) < 0.10
+    assert abs(ge0) < 0.20 and abs(ge1) < 0.20
 
     # Smooth temporal glide with no discontinuous jump
     before = env.food_cue_affinity_at(20.0, 25.0)
@@ -274,14 +274,20 @@ def test_distinct_guild_patches_and_bipolar_aversive_plasticity() -> None:
     g.oja_decay = 0.0
 
     b_pos = CTRNN(genome=g.copy())
+    b_mild = CTRNN(genome=g.copy())
     b_neg = CTRNN(genome=g.copy())
     inp = [1.0 if k % 2 == 0 else -1.0 for k in range(23)]
     b_pos.step(inp, dt=0.1)
+    b_mild.step(inp, dt=0.1)
     b_neg.step(inp, dt=0.1)
     b_pos.apply_plasticity(modulator=0.8, dt=0.1)
+    b_mild.apply_plasticity(modulator=-0.03, dt=0.1)
     b_neg.apply_plasticity(modulator=-0.8, dt=0.1)
 
     d_pos_in = b_pos.plastic_input_weights[0][0] - b_pos.genome.input_weights[0][0]
+    d_mild_in = b_mild.plastic_input_weights[0][0] - b_mild.genome.input_weights[0][0]
     d_neg_in = b_neg.plastic_input_weights[0][0] - b_neg.genome.input_weights[0][0]
-    assert d_pos_in != 0.0 and d_neg_in != 0.0
-    assert d_pos_in * d_neg_in < 0.0
+    assert d_pos_in != 0.0 and d_mild_in != 0.0 and d_neg_in != 0.0
+    assert d_mild_in * d_pos_in > 0.0
+    assert d_neg_in * d_pos_in < 0.0
+    assert abs(d_neg_in) < abs(d_pos_in)

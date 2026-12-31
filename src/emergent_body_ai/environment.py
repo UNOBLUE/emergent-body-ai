@@ -521,7 +521,10 @@ class Environment2D:
                         self.good_foraged_count += 1
                     elif cue_match < -0.05:
                         self.bad_foraged_count += 1
-                    gained += (n.amount * cue_match) if cue_match >= 0.0 else (0.16 * cue_match)
+                    if cue_match >= 0.0:
+                        gained += n.amount * (0.06 + 1.14 * (cue_match ** 0.75))
+                    else:
+                        gained += 0.06 * n.amount + (0.06 * n.amount + 0.08) * cue_match
                 elif self.config.reversible_food_cues:
                     if n.cue_type != rewarding_cue:
                         self.bad_foraged_count += 1
