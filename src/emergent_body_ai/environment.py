@@ -377,14 +377,24 @@ class Environment2D:
             temp_gradient_y=0.0,
         )
 
-    def chemical_gradient_at(self, x: float, y: float) -> tuple[float, float, float]:
-        """Return unit direction (dx, dy) along summed multi-source chemotaxis field and signal intensity."""
+    def chemical_gradient_at(
+        self,
+        x: float,
+        y: float,
+        cue_type: int | None = None,
+    ) -> tuple[float, float, float]:
+        """Return unit direction (dx, dy) along summed multi-source chemotaxis field and signal intensity.
+
+        If cue_type is provided (0 or 1), only nutrients matching that cue type contribute.
+        """
         if not self.nutrients:
             return 0.0, 0.0, 0.0
         gx = 0.0
         gy = 0.0
         on_source = False
         for n in self.nutrients:
+            if cue_type is not None and n.cue_type != cue_type:
+                continue
             dx = n.x - x
             dy = n.y - y
             d2 = dx * dx + dy * dy

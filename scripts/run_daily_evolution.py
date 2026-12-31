@@ -357,13 +357,13 @@ def run_daily_cycle(
         for s in cp.organisms:
             g = s.genome
             baseline = list(s.sensory_baseline) if s.sensory_baseline else []
-            if g.num_inputs < 17:
-                add_n = 17 - g.num_inputs
+            if g.num_inputs < 20:
+                add_n = 20 - g.num_inputs
                 g.input_weights = [
                     list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
                     for row in g.input_weights
                 ]
-                g.num_inputs = 17
+                g.num_inputs = 20
                 if baseline:
                     baseline = baseline + [0.0] * add_n
             organisms.append(
@@ -384,7 +384,7 @@ def run_daily_cycle(
     else:
         organisms = []
         for _ in range(30):
-            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=17, plasticity_enabled=True)
+            g = Genome.random(rng, num_segments=4, num_neurons=6, num_inputs=20, plasticity_enabled=True)
             organisms.append(
                 _build_organism(
                     cp.next_agent_id,
