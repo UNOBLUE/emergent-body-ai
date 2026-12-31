@@ -118,14 +118,20 @@ class BodySensors:
         phys_cfg: PhysiologyConfig = PhysiologyConfig(),
         vision_range: float = 18.0,
     ) -> list[float]:
-        """Return 17-dimensional sensory vector adding occluded remote vision, proprioception, and food cue type.
+        """Return 20-dimensional sensory vector adding occluded remote vision, proprioception, cue type, and dual odor.
+
+        When env.config.reversible_food_cues is True, channels 0-2 encode Type A odor
+        [intensity, lateral, forward] and channels 17-19 encode Type B odor
+        [intensity, lateral, forward].
 
         Adds 4 remote channels:
         [remote_nutrient_forward, remote_nutrient_lateral, remote_agent_lateral_threat, remote_obstacle_ahead]
         3 proprioceptive channels:
         [mean_bend_norm, speed_norm, appendage_fatigue]
-        and 1 nutrient cue-type channel:
+        1 nutrient cue-type channel:
         [remote_nutrient_cue_type] (+1 for Type A, -1 for Type B, 0 if none visible)
+        and 3 Type B odor channels:
+        [chem_b_intensity, chem_b_lateral, chem_b_forward]
         """
         base = BodySensors.sense_with_social(body, env, state, genome, neighbors, phys_cfg)
         cos_h = math.cos(body.heading)
@@ -227,7 +233,35 @@ class BodySensors:
         speed_norm = max(0.0, min(1.0, body.last_speed / 2.5))
         app_fatigue = max(0.0, min(1.0, body.app_fatigue))
 
-        return base + [rem_nut_fwd, rem_nut_lat, rem_threat, rem_obs, mean_bend_norm, speed_norm, app_fatigue, rem_nut_cue]
+        # 8-10 (append as ch 17-19): Separate Type A / Type B odor channels when reversible cues are active
+        chem_b_intensity = 0.0
+        chem_b_lateral = 0.0
+        chem_b_forward = 0.0
+        if env.config.reversible_food_cues:
+            head_chem_scale = 0.90 + 0.50 * head_spec
+            chem_scale = genome.chemotaxis_sensitivity * head_chem_scale
+            adx, ady, aint = env.chemical_gradient_at(body.x, body.y, cue_type=0)
+            base[0] = aint * chem_scale
+            base[1] = (-adx * sin_h + ady * cos_h) * aint * chem_scale
+            base[2] = (adx * cos_h + ady * sin_h) * aint * chem_scale
+            bdx, bdy, bint = env.chemical_gradient_at(body.x, body.y, cue_type=1)
+            chem_b_intensity = bint * chem_scale
+            chem_b_lateral = (-bdx * sin_h + bdy * cos_h) * bint * chem_scale
+            chem_b_forward = (bdx * cos_h + bdy * sin_h) * bint * chem_scale
+
+        return base + [
+            rem_nut_fwd,
+            rem_nut_lat,
+            rem_threat,
+            rem_obs,
+            mean_bend_norm,
+            speed_norm,
+            app_fatigue,
+            rem_nut_cue,
+            chem_b_intensity,
+            chem_b_lateral,
+            chem_b_forward,
+        ]
 
 
 @dataclass

@@ -262,7 +262,7 @@ def test_remote_sensors_and_spatial_biomes() -> None:
     state = HomeostaticState()
 
     vec = BodySensors.sense_with_remote(body, env, state, genome, neighbors=[(11.0, 5.0, 2.0)])
-    assert len(vec) == 17
+    assert len(vec) == 20
     assert all(math.isfinite(x) for x in vec)
     # Nutrient and obstacle directly ahead should activate remote forward channels
     assert vec[9] > 0.0
