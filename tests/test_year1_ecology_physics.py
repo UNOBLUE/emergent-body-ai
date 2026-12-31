@@ -291,3 +291,53 @@ def test_distinct_guild_patches_and_bipolar_aversive_plasticity() -> None:
     assert d_mild_in * d_pos_in > 0.0
     assert d_neg_in * d_pos_in < 0.0
     assert abs(d_neg_in) < abs(d_pos_in)
+
+
+def test_symmetric_trophic_shift_allows_both_emergence_and_reversion() -> None:
+    rng_up = random.Random(77)
+    herb = Genome.random(rng_up, num_segments=4, num_neurons=8, num_inputs=23)
+    herb.predation_trait = 0.05
+    saw_pred = False
+    curr = herb
+    for _ in range(80):
+        curr = curr.mutate(rng_up, mutation_rate=0.4, mutate_morphology=True)
+        if curr.predation_trait >= 0.35:
+            saw_pred = True
+            break
+    assert saw_pred
+
+    rng_dn = random.Random(101)
+    carn = Genome.random(rng_dn, num_segments=4, num_neurons=8, num_inputs=23)
+    carn.predation_trait = 0.85
+    saw_herb = False
+    curr = carn
+    for _ in range(80):
+        curr = curr.mutate(rng_dn, mutation_rate=0.4, mutate_morphology=True)
+        if curr.predation_trait < 0.35:
+            saw_herb = True
+            break
+    assert saw_herb
+
+
+def test_archive_sample_predator_genome_prefers_evolved_brain_size() -> None:
+    from emergent_body_ai.diversity import MAPElitesArchive
+
+    rng = random.Random(19)
+    archive = MAPElitesArchive()
+    herb = Genome.random(rng, num_segments=4, num_neurons=10, num_inputs=23)
+    herb.predation_trait = 0.1
+    archive.update(herb, fitness=1.0, desc_x=0.3, desc_y=0.1)
+    assert archive.sample_predator_genome(rng, min_neurons=18) is None
+
+    small_pred = Genome.random(rng, num_segments=4, num_neurons=5, num_inputs=13)
+    small_pred.predation_trait = 0.55
+    big_pred = Genome.random(rng, num_segments=5, num_neurons=24, num_inputs=23)
+    big_pred.predation_trait = 0.65
+    archive.update(small_pred, fitness=1.0, desc_x=0.2, desc_y=0.55)
+    archive.update(big_pred, fitness=1.0, desc_x=0.8, desc_y=0.65)
+
+    for _ in range(10):
+        picked = archive.sample_predator_genome(rng, min_neurons=18)
+        assert picked is not None
+        assert picked.num_neurons == 24
+        assert picked.predation_trait >= 0.35

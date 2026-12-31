@@ -425,6 +425,8 @@ def run_daily_cycle(
     last_reward = 0.0
     local_step = 0
     predation_events_in_cycle = 0
+    predator_immigrations_in_cycle = 0
+    zero_pred_high_pop_streak = 0
     crossover_events_in_cycle = 0
     isolation_blocks_in_cycle = 0
     mut_rate = 0.15 * cp.env_params.mutation_rate_boost
@@ -805,6 +807,58 @@ def run_daily_cycle(
                         )
                         cp.next_agent_id += 1
 
+            # Ecological meta-population recolonization: when prey are abundant (>=120)
+            # and predators have been locally extinct for 60 consecutive steps, allow 1
+            # evolved predator migrant to enter from the arena boundary (no survival guarantee).
+            if len(organisms) >= 120 and not any(o.genome.predation_trait >= 0.35 for o in organisms):
+                zero_pred_high_pop_streak += 1
+                if zero_pred_high_pop_streak >= 60:
+                    zero_pred_high_pop_streak = 0
+                    mean_n = sum(o.genome.num_neurons for o in organisms) / len(organisms)
+                    migrant = archive.sample_predator_genome(rng, min_neurons=int(mean_n * 0.6))
+                    if migrant is not None:
+                        if migrant.num_inputs < 23:
+                            add_n = 23 - migrant.num_inputs
+                            migrant.input_weights = [
+                                list(row) + [rng.gauss(0.0, 0.1) for _ in range(add_n)]
+                                for row in migrant.input_weights
+                            ]
+                            migrant.num_inputs = 23
+                        migrant = migrant.mutate(
+                            rng,
+                            mutation_rate=0.12,
+                            mutate_plasticity=True,
+                            mutate_morphology=True,
+                            mutate_neural_structure=True,
+                            max_segments=7,
+                            max_neurons=32,
+                        )
+                        migrant.predation_trait = max(0.38, migrant.predation_trait)
+                        edge = rng.choice(("left", "right", "top", "bottom"))
+                        if edge == "left":
+                            mx, my, mhd = 2.0, rng.uniform(2.0, env_cfg.height - 2.0), 0.0
+                        elif edge == "right":
+                            mx, my, mhd = env_cfg.width - 2.0, rng.uniform(2.0, env_cfg.height - 2.0), math.pi
+                        elif edge == "top":
+                            mx, my, mhd = rng.uniform(2.0, env_cfg.width - 2.0), env_cfg.height - 2.0, 1.5 * math.pi
+                        else:
+                            mx, my, mhd = rng.uniform(2.0, env_cfg.width - 2.0), 2.0, 0.5 * math.pi
+                        organisms.append(
+                            _build_organism(
+                                cp.next_agent_id,
+                                cp.next_agent_id,
+                                migrant,
+                                mx,
+                                my,
+                                mhd,
+                                HomeostaticState(energy=0.65, age=40),
+                            )
+                        )
+                        cp.next_agent_id += 1
+                        predator_immigrations_in_cycle += 1
+            else:
+                zero_pred_high_pop_streak = 0
+
             mean_energy = sum(o.state.energy for o in organisms) / len(organisms) if organisms else 0.0
             mean_temp = sum(o.state.temperature for o in organisms) / len(organisms) if organisms else 0.0
             mean_step_drive = sum(step_drives) / len(step_drives) if step_drives else 0.0
@@ -1058,6 +1112,7 @@ def run_daily_cycle(
         "mean_lifespan_limit": mean_lifespan_limit,
         "predator_count": predator_count,
         "predation_events": predation_events_in_cycle,
+        "predator_immigrations": predator_immigrations_in_cycle,
         "crossover_events": crossover_events_in_cycle,
         "reproductive_isolation_blocks": isolation_blocks_in_cycle,
         "dominant_lineage": dominant_lineage_desc,

@@ -64,6 +64,18 @@ class MAPElitesArchive:
         key = rng.choice(list(self.cells.keys()))
         return self.cells[key].genome.copy()
 
+    def sample_predator_genome(self, rng: random.Random, min_neurons: int = 0) -> Genome | None:
+        """Sample a predator/omnivore elite (predation_trait >= 0.35), preferring evolved brain sizes."""
+        preds = [entry for entry in self.cells.values() if entry.genome.predation_trait >= 0.35]
+        if not preds:
+            return None
+        evolved = [entry for entry in preds if entry.genome.num_neurons >= min_neurons]
+        if evolved:
+            return rng.choice(evolved).genome.copy()
+        preds.sort(key=lambda entry: entry.genome.num_neurons, reverse=True)
+        top_half = preds[: max(1, (len(preds) + 1) // 2)]
+        return rng.choice(top_half).genome.copy()
+
     def to_dict(self) -> dict[str, object]:
         return {
             "bins_x": self.bins_x,
