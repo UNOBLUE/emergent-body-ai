@@ -174,3 +174,68 @@ def test_daily_cycle_exposes_swarming_metrics_and_continuous_polarity(tmp_path: 
         for key in ("kin_proximity_rate", "kin_clustering_excess", "parallel_alignment"):
             assert key in s
             assert math.isfinite(float(s[key]))
+
+
+def test_continuous_spatial_food_cues_coexist_across_space_and_glide_smoothly() -> None:
+    from emergent_body_ai.controller import EnvironmentParameters
+    from emergent_body_ai.environment import NutrientSource
+
+    cfg = EnvironmentConfig(
+        width=80.0,
+        height=50.0,
+        max_nutrients=0,
+        nutrient_energy=0.5,
+        reversible_food_cues=True,
+        continuous_spatial_food_cues=True,
+    )
+    env = Environment2D(config=cfg)
+    env.food_season_phase = 0.0
+
+    pos_a_point = None
+    pos_b_point = None
+    ecotone_point = None
+    for ix in range(1, 20):
+        x = ix * 4.0
+        for iy in range(1, 12):
+            y = iy * 4.0
+            aff = env.food_cue_affinity_at(x, y)
+            if aff > 0.5 and pos_a_point is None:
+                pos_a_point = (x, y)
+            if aff < -0.5 and pos_b_point is None:
+                pos_b_point = (x, y)
+            if abs(aff) < 0.15 and ecotone_point is None:
+                ecotone_point = (x, y)
+
+    assert pos_a_point is not None and pos_b_point is not None and ecotone_point is not None
+
+    # Type A ripe region favors cue_type=0
+    ax, ay = pos_a_point
+    env.nutrients = [NutrientSource(x=ax, y=ay, amount=0.5, cue_type=0)]
+    ga0 = env.forage(ax, ay)
+    env.nutrients = [NutrientSource(x=ax, y=ay, amount=0.5, cue_type=1)]
+    ga1 = env.forage(ax, ay)
+    assert ga0 > 0.35 and ga0 > ga1
+
+    # Type B ripe region favors cue_type=1
+    bx, by = pos_b_point
+    env.nutrients = [NutrientSource(x=bx, y=by, amount=0.5, cue_type=0)]
+    gb0 = env.forage(bx, by)
+    env.nutrients = [NutrientSource(x=bx, y=by, amount=0.5, cue_type=1)]
+    gb1 = env.forage(bx, by)
+    assert gb1 > 0.35 and gb1 > gb0
+
+    # Ecotone region yields positive moderate energy for both types
+    ex, ey = ecotone_point
+    env.nutrients = [NutrientSource(x=ex, y=ey, amount=0.5, cue_type=0)]
+    ge0 = env.forage(ex, ey)
+    env.nutrients = [NutrientSource(x=ex, y=ey, amount=0.5, cue_type=1)]
+    ge1 = env.forage(ex, ey)
+    assert ge0 > 0.10 and ge1 > 0.10
+
+    # Smooth temporal glide with no discontinuous jump
+    before = env.food_cue_affinity_at(20.0, 25.0)
+    env.advance_food_season(0.05)
+    after = env.food_cue_affinity_at(20.0, 25.0)
+    assert abs(after - before) <= 0.051
+
+    assert EnvironmentParameters().apply_to_config(cfg).continuous_spatial_food_cues is True

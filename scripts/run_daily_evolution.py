@@ -267,6 +267,7 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
 
 
 SEASON_POLARITY_STEPS = 1440  # Two full 720-step days per seasonal food-polarity phase
+FOOD_SEASON_PERIOD_STEPS = 2160  # Smooth 3-day traveling bloom cycle
 
 
 def run_daily_cycle(
@@ -296,6 +297,7 @@ def run_daily_cycle(
             nutrient_regen_rate=0.06,
             dynamic_hazards=True,
             reversible_food_cues=True,
+            continuous_spatial_food_cues=True,
         )
     )
     phys_cfg = PhysiologyConfig(
@@ -354,7 +356,10 @@ def run_daily_cycle(
                         )
 
     env = Environment2D(config=env_cfg)
-    env.food_value_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
+    if env.config.continuous_spatial_food_cues:
+        env.food_season_phase = (2.0 * math.pi * (cp.total_steps % FOOD_SEASON_PERIOD_STEPS)) / FOOD_SEASON_PERIOD_STEPS
+    else:
+        env.food_value_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
     env.spawn_nutrients(rng, max_spawn=env.config.max_nutrients)
     env.spawn_obstacles(rng)
 
@@ -456,9 +461,12 @@ def run_daily_cycle(
                 )
             if local_step > 0 and local_step % 30 == 0:
                 env.relocate_nutrient_patches(rng, fraction=0.35)
-            target_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
-            if env.food_value_polarity != target_polarity:
-                env.flip_food_value_polarity()
+            if env.config.continuous_spatial_food_cues:
+                env.food_season_phase = (2.0 * math.pi * (cp.total_steps % FOOD_SEASON_PERIOD_STEPS)) / FOOD_SEASON_PERIOD_STEPS
+            else:
+                target_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
+                if env.food_value_polarity != target_polarity:
+                    env.flip_food_value_polarity()
             env.spawn_nutrients(rng)
             env.spawn_obstacles(rng)
             next_orgs: list[DailyOrganism] = []

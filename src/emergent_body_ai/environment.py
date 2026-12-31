@@ -61,6 +61,7 @@ class EnvironmentConfig:
     nutrient_regen_rate: float = 1.0  # Fraction of max_nutrients spawned per call (1.0 = full refill)
     dynamic_hazards: bool = False
     reversible_food_cues: bool = False
+    continuous_spatial_food_cues: bool = False
 
 
 @dataclass
@@ -72,6 +73,7 @@ class Environment2D:
     obstacles: list[Obstacle] = field(default_factory=list)
     patch_centers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     food_value_polarity: int = 1  # +1: cue 0 rewarding, -1: cue 1 rewarding
+    food_season_phase: float = 0.0  # Continuous traveling bloom wave phase in [0, 2*pi)
     good_foraged_count: int = 0
     bad_foraged_count: int = 0
 
@@ -417,6 +419,20 @@ class Environment2D:
         self.food_value_polarity = -1 if self.food_value_polarity >= 0 else 1
         return self.food_value_polarity
 
+    def advance_food_season(self, delta_phase: float) -> float:
+        """Advance continuous seasonal bloom wave phase in [0, 2*pi)."""
+        self.food_season_phase = (self.food_season_phase + delta_phase) % (2.0 * math.pi)
+        return self.food_season_phase
+
+    def food_cue_affinity_at(self, x: float, y: float) -> float:
+        """Return local seasonal preference in [-1, 1] (+1: Type A ripe, -1: Type B ripe)."""
+        if not self.config.continuous_spatial_food_cues:
+            return 1.0 if self.food_value_polarity >= 0 else -1.0
+        w = max(1.0, self.config.width)
+        h = max(1.0, self.config.height)
+        spatial_phase = 2.0 * math.pi * (0.85 * (x / w) + 0.35 * (y / h))
+        return math.sin(self.food_season_phase - spatial_phase)
+
     def has_line_of_sight(self, x1: float, y1: float, x2: float, y2: float) -> bool:
         """Return True when no physical obstacle occludes the segment from (x1, y1) to (x2, y2)."""
         if not self.obstacles:
@@ -454,7 +470,16 @@ class Environment2D:
         rewarding_cue = 0 if self.food_value_polarity >= 0 else 1
         for n in self.nutrients:
             if math.hypot(n.x - x, n.y - y) <= max(reach, n.radius):
-                if self.config.reversible_food_cues:
+                if self.config.reversible_food_cues and self.config.continuous_spatial_food_cues:
+                    affinity_a = self.food_cue_affinity_at(n.x, n.y)
+                    cue_match = affinity_a if n.cue_type == 0 else -affinity_a
+                    ripeness = 0.5 * (1.0 + cue_match)  # in [0.0, 1.0]
+                    if cue_match > 0.05:
+                        self.good_foraged_count += 1
+                    elif cue_match < -0.05:
+                        self.bad_foraged_count += 1
+                    gained += n.amount * (0.10 + 0.90 * ripeness) - 0.10 * (1.0 - ripeness)
+                elif self.config.reversible_food_cues:
                     if n.cue_type != rewarding_cue:
                         self.bad_foraged_count += 1
                         # Non-rewarding cue delivers minimal calories minus mild toxin cost
