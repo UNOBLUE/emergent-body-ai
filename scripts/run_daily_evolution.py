@@ -34,6 +34,7 @@ from emergent_body_ai.controller import (
 from emergent_body_ai.diversity import (
     MAPElitesArchive,
     evaluate_cognitive_niches,
+    evaluate_swarming_step,
     plant_forage_efficiency,
     resolve_predation,
     trophic_guild,
@@ -265,6 +266,9 @@ def _evaluate_unseen(organisms: list[DailyOrganism], seed: int, steps: int = 60)
     }
 
 
+SEASON_POLARITY_STEPS = 1440  # Two full 720-step days per seasonal food-polarity phase
+
+
 def run_daily_cycle(
     checkpoint_path: Path,
     epochs: int = 8,
@@ -300,6 +304,7 @@ def run_daily_cycle(
         reproduction_energy_threshold=0.80,
         reproduction_cost=0.38,
         maturation_age=60,
+        min_reproduction_age=36,
     )
 
     applied_directive_summary = "なし"
@@ -349,6 +354,7 @@ def run_daily_cycle(
                         )
 
     env = Environment2D(config=env_cfg)
+    env.food_value_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
     env.spawn_nutrients(rng, max_spawn=env.config.max_nutrients)
     env.spawn_obstacles(rng)
 
@@ -426,6 +432,11 @@ def run_daily_cycle(
     track_steps: dict[int, int] = {}
     align_sum = 0.0
     align_count = 0
+    swarm_hits = 0
+    swarm_total = 0
+    swarm_expected = 0.0
+    swarm_cos_sum = 0.0
+    swarm_cos_cnt = 0
 
     for epoch_idx in range(epochs):
         if epoch_idx > 0:
@@ -445,7 +456,8 @@ def run_daily_cycle(
                 )
             if local_step > 0 and local_step % 30 == 0:
                 env.relocate_nutrient_patches(rng, fraction=0.35)
-            if local_step > 0 and local_step % 360 == 0:
+            target_polarity = 1 if ((cp.total_steps // SEASON_POLARITY_STEPS) % 2 == 0) else -1
+            if env.food_value_polarity != target_polarity:
                 env.flip_food_value_polarity()
             env.spawn_nutrients(rng)
             env.spawn_obstacles(rng)
@@ -635,7 +647,8 @@ def run_daily_cycle(
                             cand
                             for cand in organisms
                             if cand.agent_id != org.agent_id
-                            and cand.state.is_alive(phys_cfg)
+                            and cand.state.energy > 0.0
+                            and cand.state.integrity > 0.0
                             and abs(cand.body.x - ox) <= 3.0
                             and abs(cand.body.y - oy) <= 3.0
                             and (cand.body.x - ox) ** 2 + (cand.body.y - oy) ** 2 <= 9.0
@@ -683,13 +696,16 @@ def run_daily_cycle(
                 if pred.predation_cooldown > 0:
                     pred.predation_cooldown -= 1
                     continue
-                if pred.genome.predation_trait < 0.35 or not pred.state.is_alive(phys_cfg):
+                if pred.genome.predation_trait < 0.35 or pred.state.energy <= 0.0 or pred.state.integrity <= 0.0:
+                    continue
+                pred_max_energy = phys_cfg.max_energy + 0.25 * pred.genome.trunk_specialization
+                if pred.state.energy >= 0.88 * pred_max_energy:
                     continue
                 for j in range(len(next_orgs)):
                     if i == j:
                         continue
                     prey = next_orgs[j]
-                    if not prey.state.is_alive(phys_cfg):
+                    if prey.state.energy <= 0.0 or prey.state.integrity <= 0.0:
                         continue
                     dx = pred.body.x - prey.body.x
                     dy = pred.body.y - prey.body.y
@@ -700,7 +716,8 @@ def run_daily_cycle(
                             for o in next_orgs
                             if o is not prey
                             and o is not pred
-                            and o.state.is_alive(phys_cfg)
+                            and o.state.energy > 0.0
+                            and o.state.integrity > 0.0
                             and abs(o.body.x - px) <= 4.0
                             and abs(o.body.y - py) <= 4.0
                             and (o.body.x - px) ** 2 + (o.body.y - py) ** 2 <= 16.0
@@ -717,10 +734,10 @@ def run_daily_cycle(
                             prey_nearby_allies=nearby_interference,
                         ) > 0.0:
                             predation_events_in_cycle += 1
-                            pred.predation_cooldown = 5
+                            pred.predation_cooldown = 18
                             break
 
-            next_orgs = [o for o in next_orgs if o.state.is_alive(phys_cfg)]
+            next_orgs = [o for o in next_orgs if o.state.energy > 0.0 and o.state.integrity > 0.0]
             organisms = select_survivors(
                 next_orgs,
                 max_population=cp.env_params.max_population,
@@ -838,6 +855,20 @@ def run_daily_cycle(
                             temperature=round(o.state.temperature, 4),
                         )
                     )
+            if is_final_epoch and organisms:
+                sh, st, sexp, scos, scnt = evaluate_swarming_step(
+                    [
+                        (o.body.x, o.body.y, o.body.last_vx, o.body.last_vy, o.body.observable_signature())
+                        for o in organisms
+                    ],
+                    arena_width=env.config.width,
+                    arena_height=env.config.height,
+                )
+                swarm_hits += sh
+                swarm_total += st
+                swarm_expected += sexp
+                swarm_cos_sum += scos
+                swarm_cos_cnt += scnt
             local_step += 1
             cp.total_steps += 1
 
@@ -897,6 +928,9 @@ def run_daily_cycle(
     ]
     motion_straightness = round(sum(straightness_vals) / len(straightness_vals), 4) if straightness_vals else 0.0
     foraging_alignment = round(align_sum / align_count, 4) if align_count > 0 else 0.0
+    kin_proximity_rate = round(swarm_hits / swarm_total, 4) if swarm_total > 0 else 0.0
+    kin_clustering_excess = round((swarm_hits - swarm_expected) / swarm_total, 4) if swarm_total > 0 else 0.0
+    parallel_alignment = round(swarm_cos_sum / swarm_cos_cnt, 4) if swarm_cos_cnt > 0 else 0.0
     steering = _evaluate_steering_breakdown(organisms)
     steering_gain = steering["steering_gain"]
     steering_toward = steering["steering_toward"]
@@ -1038,6 +1072,9 @@ def run_daily_cycle(
         "steering_toward_chem": steering_toward_chem,
         "steering_toward_vision": steering_toward_vision,
         "good_food_ratio": env.good_food_ratio(),
+        "kin_proximity_rate": kin_proximity_rate,
+        "kin_clustering_excess": kin_clustering_excess,
+        "parallel_alignment": parallel_alignment,
         **cognitive,
         "control_reward": last_reward,
         "applied_directive": applied_directive_summary,
@@ -1184,7 +1221,10 @@ def _format_daily_report(result: dict[str, object], date_str: str) -> str:
         f"| **ゼロ近傍結合率 (Sparsity)** | {_delta_str(s, prev, 'brain_sparsity', 4)} |\n"
         f"| **平均結合強度 (|w_ij|)** | {_delta_str(s, prev, 'brain_mean_abs_w', 4)} |\n"
         f"| **当たり餌選別率 (Good Food Ratio)** | {_delta_str(s, prev, 'good_food_ratio', 4)} |\n"
-        f"| **遮蔽後保持優位性 (Occluded Memory)** | {_delta_str(s, prev, 'occluded_memory_advantage', 4)} |\n\n"
+        f"| **遮蔽後保持優位性 (Occluded Memory)** | {_delta_str(s, prev, 'occluded_memory_advantage', 4)} |\n"
+        f"| **同種近接率 (Kin Proximity)** | {_delta_str(s, prev, 'kin_proximity_rate', 4)} |\n"
+        f"| **群れ超過率 (Kin Clustering Excess)** | {_delta_str(s, prev, 'kin_clustering_excess', 4)} |\n"
+        f"| **並走度 (Parallel Alignment)** | {_delta_str(s, prev, 'parallel_alignment', 4)} |\n\n"
         f"## 2. 進化ハイライト（主流系統・捕食・新記録）\n"
         f"- **主流になった系統**: {s.get('dominant_lineage', '該当なし')}\n"
         f"- **捕食生態**: 捕食形質個体 `{s.get('predator_count', 0)}` 体 / 今回捕食発生 `{s.get('predation_events', 0)}` 回 / 食性分布 `{s.get('trophic_distribution', {})}`\n"

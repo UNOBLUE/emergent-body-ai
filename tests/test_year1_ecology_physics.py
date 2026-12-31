@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import random
+import sys
+from pathlib import Path
 
 from emergent_body_ai.body import SegmentedBody
 from emergent_body_ai.environment import Environment2D, EnvironmentConfig, Obstacle
@@ -120,3 +123,54 @@ def test_continuous_motion_weighted_interference_in_predation() -> None:
     resolve_predation(2.5, 0.8, pred_move, 1.5, 0.2, prey_move, prey_nearby_allies=3 * 1.0)
 
     assert prey_move.integrity > prey_stat.integrity
+
+
+def test_evaluate_swarming_step_distinguishes_parallel_flock_milling_and_dispersed() -> None:
+    from emergent_body_ai.diversity import evaluate_swarming_step
+
+    sig_a = (4.0 / 7.0, 0.5, 0.2, 0.5, 1.0)
+    sig_b = (7.0 / 7.0, 1.0, 0.9, 0.0, 0.0)
+
+    # Parallel nearby kin morphs
+    hits, total, exp_p, cos_sum, cos_cnt = evaluate_swarming_step(
+        [(10.0, 10.0, 1.0, 0.0, sig_a), (12.0, 10.0, 1.0, 0.0, sig_a), (11.0, 11.5, 0.9, 0.1, sig_a)],
+        arena_width=80.0,
+        arena_height=50.0,
+    )
+    assert hits / total == 1.0
+    assert (hits - exp_p) / total > 0.5
+    assert cos_sum / cos_cnt > 0.95
+
+    # Anti-parallel nearby kin morphs
+    hits, total, exp_p, cos_sum, cos_cnt = evaluate_swarming_step(
+        [(10.0, 10.0, 1.0, 0.0, sig_a), (12.0, 10.0, -1.0, 0.0, sig_a)],
+        arena_width=80.0,
+        arena_height=50.0,
+    )
+    assert hits / total == 1.0
+    assert (hits - exp_p) / total > 0.5
+    assert cos_sum / cos_cnt < -0.95
+
+    # Nearby morphologically dissimilar agents (diff > 0.15)
+    hits, total, _, _, cos_cnt = evaluate_swarming_step(
+        [(10.0, 10.0, 1.0, 0.0, sig_a), (11.0, 10.0, 1.0, 0.0, sig_b)],
+        arena_width=80.0,
+        arena_height=50.0,
+    )
+    assert hits / total == 0.0
+    assert cos_cnt == 0
+
+
+def test_daily_cycle_exposes_swarming_metrics_and_continuous_polarity(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root / "scripts"))
+    from run_daily_evolution import run_daily_cycle
+
+    cp_path = tmp_path / "evolution_checkpoint.json"
+    res1 = run_daily_cycle(cp_path, epochs=2, epoch_steps=30, seed_base=42)
+    res2 = run_daily_cycle(cp_path, epochs=2, epoch_steps=30, seed_base=42)
+    for res in (res1, res2):
+        s = res["summary"]
+        for key in ("kin_proximity_rate", "kin_clustering_excess", "parallel_alignment"):
+            assert key in s
+            assert math.isfinite(float(s[key]))

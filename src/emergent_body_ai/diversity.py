@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass, field
+from typing import Sequence
 
 from emergent_body_ai.genome import Genome
 from emergent_body_ai.physiology import HomeostaticState, PhysiologyConfig
@@ -201,4 +203,72 @@ def evaluate_cognitive_niches(
         desc_y = min(1.0, max(0.0, genome.learning_rate / 0.30))
         grid.update(genome=genome, fitness=fitness, desc_x=desc_x, desc_y=desc_y)
     return round(grid.coverage(), 4), round(grid.qd_score(), 4)
+
+
+def evaluate_swarming_step(
+    agents: Sequence[tuple[float, float, float, float, Sequence[float]]],
+    arena_width: float,
+    arena_height: float,
+    proximity_radius: float = 5.0,
+    alignment_radius: float = 6.0,
+    max_morph_diff: float = 0.15,
+) -> tuple[int, int, float, float, int]:
+    """Evaluate conspecific proximity, random-density baseline, and parallel velocity alignment.
+
+    agents: sequence of (x, y, vx, vy, observable_signature).
+    Two agents are phenotypically similar ('kin morph') when mean(|sig_i - sig_j|) <= max_morph_diff.
+    Returns (near_kin_hits, total_agents, sum_expected_random_prob, sum_parallel_cos, aligned_agent_count).
+    """
+    n = len(agents)
+    if n == 0:
+        return 0, 0, 0.0, 0.0, 0
+
+    area = max(1.0, arena_width * arena_height)
+    p_prox = min(1.0, (math.pi * proximity_radius * proximity_radius) / area)
+    prox_r2 = proximity_radius * proximity_radius
+    align_r2 = alignment_radius * alignment_radius
+    speeds = [math.hypot(a[2], a[3]) for a in agents]
+
+    near_kin_hits = 0
+    sum_expected_random_prob = 0.0
+    sum_parallel_cos = 0.0
+    aligned_agent_count = 0
+
+    for i in range(n):
+        xi, yi, vxi, vyi, sig_i = agents[i]
+        spd_i = speeds[i]
+        len_sig_i = len(sig_i)
+        n_sim = 0
+        has_near = False
+        cos_sum_i = 0.0
+        cos_cnt_i = 0
+
+        for j in range(n):
+            if i == j:
+                continue
+            xj, yj, vxj, vyj, sig_j = agents[j]
+            if len_sig_i == 0 or len(sig_j) != len_sig_i:
+                continue
+            diff = sum(abs(a - b) for a, b in zip(sig_i, sig_j)) / len_sig_i
+            if diff > max_morph_diff:
+                continue
+            n_sim += 1
+            dx = xj - xi
+            dy = yj - yi
+            d2 = dx * dx + dy * dy
+            if d2 <= prox_r2:
+                has_near = True
+            if d2 <= align_r2 and spd_i > 1e-4 and speeds[j] > 1e-4:
+                cos_ij = max(-1.0, min(1.0, (vxi * vxj + vyi * vyj) / (spd_i * speeds[j])))
+                cos_sum_i += cos_ij
+                cos_cnt_i += 1
+
+        if has_near:
+            near_kin_hits += 1
+        sum_expected_random_prob += (1.0 - ((1.0 - p_prox) ** n_sim)) if n_sim > 0 else 0.0
+        if cos_cnt_i > 0:
+            sum_parallel_cos += cos_sum_i / cos_cnt_i
+            aligned_agent_count += 1
+
+    return near_kin_hits, n, sum_expected_random_prob, sum_parallel_cos, aligned_agent_count
 
