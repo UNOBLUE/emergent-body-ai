@@ -15,6 +15,7 @@ class NutrientSource:
     y: float
     amount: float = 0.35
     radius: float = 1.2
+    cue_type: int = 0  # 0 = Type A, 1 = Type B (used when reversible_food_cues is enabled)
 
 
 @dataclass
@@ -59,6 +60,7 @@ class EnvironmentConfig:
     patch_radius: float = 5.5
     nutrient_regen_rate: float = 1.0  # Fraction of max_nutrients spawned per call (1.0 = full refill)
     dynamic_hazards: bool = False
+    reversible_food_cues: bool = False
 
 
 @dataclass
@@ -69,6 +71,7 @@ class Environment2D:
     nutrients: list[NutrientSource] = field(default_factory=list)
     obstacles: list[Obstacle] = field(default_factory=list)
     patch_centers: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
+    food_value_polarity: int = 1  # +1: cue 0 rewarding, -1: cue 1 rewarding
 
     def _zone_bounds(self, target: int) -> dict[str, tuple[float, float, int]]:
         w = self.config.width
@@ -184,7 +187,12 @@ class Environment2D:
             while len(self.nutrients) < target and spawned < budget:
                 nx, ny = self._sample_nutrient_pos(rng, "global", x_low, x_high)
                 self.nutrients.append(
-                    NutrientSource(x=nx, y=ny, amount=self.config.nutrient_energy)
+                    NutrientSource(
+                        x=nx,
+                        y=ny,
+                        amount=self.config.nutrient_energy,
+                        cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                    )
                 )
                 spawned += 1
             return
@@ -204,7 +212,12 @@ class Environment2D:
                 while counts[z_name] < z_cap and len(self.nutrients) < target and spawned < budget:
                     nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
                     self.nutrients.append(
-                        NutrientSource(x=nx, y=ny, amount=z_amount)
+                        NutrientSource(
+                            x=nx,
+                            y=ny,
+                            amount=z_amount,
+                            cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                        )
                     )
                     counts[z_name] += 1
                     spawned += 1
@@ -219,7 +232,12 @@ class Environment2D:
                 if counts[z_name] < z_cap:
                     nx, ny = self._sample_nutrient_pos(rng, z_name, x_low, x_high)
                     self.nutrients.append(
-                        NutrientSource(x=nx, y=ny, amount=self._zone_nutrient_amount(z_name))
+                        NutrientSource(
+                            x=nx,
+                            y=ny,
+                            amount=self._zone_nutrient_amount(z_name),
+                            cue_type=rng.randint(0, 1) if self.config.reversible_food_cues else 0,
+                        )
                     )
                     counts[z_name] += 1
                     spawned += 1
@@ -382,13 +400,46 @@ class Environment2D:
         intensity = 1.0 if on_source else min(1.0, mag / (0.8 + mag))
         return gx / mag, gy / mag, intensity
 
+    def flip_food_value_polarity(self) -> int:
+        """Invert which nutrient cue type is rewarding (for within-lifetime associative learning)."""
+        self.food_value_polarity = -1 if self.food_value_polarity >= 0 else 1
+        return self.food_value_polarity
+
+    def has_line_of_sight(self, x1: float, y1: float, x2: float, y2: float) -> bool:
+        """Return True when no physical obstacle occludes the segment from (x1, y1) to (x2, y2)."""
+        if not self.obstacles:
+            return True
+        vx = x2 - x1
+        vy = y2 - y1
+        seg_len2 = vx * vx + vy * vy
+        if seg_len2 < 1e-12:
+            return True
+        for obs in self.obstacles:
+            wx = obs.x - x1
+            wy = obs.y - y1
+            t = (wx * vx + wy * vy) / seg_len2
+            if t <= 0.0 or t >= 1.0:
+                continue
+            px = x1 + t * vx
+            py = y1 + t * vy
+            dx = obs.x - px
+            dy = obs.y - py
+            if dx * dx + dy * dy < obs.radius * obs.radius:
+                return False
+        return True
+
     def forage(self, x: float, y: float, reach: float = 1.2) -> float:
         """Consume any nutrient within reach and return total energy gained."""
         gained = 0.0
         remaining: list[NutrientSource] = []
+        rewarding_cue = 0 if self.food_value_polarity >= 0 else 1
         for n in self.nutrients:
             if math.hypot(n.x - x, n.y - y) <= max(reach, n.radius):
-                gained += n.amount
+                if self.config.reversible_food_cues and n.cue_type != rewarding_cue:
+                    # Non-rewarding cue delivers minimal calories minus mild toxin cost
+                    gained += n.amount * 0.10 - 0.12
+                else:
+                    gained += n.amount
             else:
                 remaining.append(n)
         self.nutrients = remaining
